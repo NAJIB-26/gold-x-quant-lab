@@ -57,6 +57,15 @@ def configured_provider_names() -> list[str]:
     return [p.name for p in _configured_providers()]
 
 
+def _normalize_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Keep only OpenAI-compatible message fields before provider submission."""
+    allowed = {"role", "content", "name", "tool_calls", "tool_call_id"}
+    normalized: list[dict[str, Any]] = []
+    for message in messages:
+        normalized.append({key: value for key, value in message.items() if key in allowed})
+    return normalized
+
+
 class FallbackLLM(BaseLLM):
     def __init__(self, temperature: float = 0.0, timeout: int = 90):
         super().__init__(model="multi-provider-fallback", temperature=temperature)
@@ -75,6 +84,7 @@ class FallbackLLM(BaseLLM):
     ) -> str:
         if isinstance(messages, str):
             messages = [{"role": "user", "content": messages}]
+        messages = _normalize_messages(messages)
         if not self.providers:
             raise RuntimeError(
                 "RESOURCE_REQUEST: configure at least one LLM provider key and model "
