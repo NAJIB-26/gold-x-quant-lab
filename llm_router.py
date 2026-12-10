@@ -98,7 +98,7 @@ class FallbackLLM(BaseLLM):
         callbacks: Optional[List[Any]] = None,
         available_functions: Optional[Dict[str, Any]] = None,
         **kwargs: Any,
-    ) -> str:
+    ) -> Union[str, List[Dict[str, Any]]]:
         if isinstance(messages, str):
             messages = [{"role": "user", "content": messages}]
         messages = _normalize_messages(messages)
@@ -143,6 +143,9 @@ class FallbackLLM(BaseLLM):
                     return self._handle_function_calls(
                         messages, tools, available_functions, message, provider
                     )
+                if message.get("tool_calls"):
+                    self.last_provider = provider.name
+                    return message["tool_calls"]
                 content = message.get("content")
                 if isinstance(content, list):
                     content = "".join(
