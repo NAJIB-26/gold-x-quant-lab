@@ -62,7 +62,24 @@ def _normalize_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     allowed = {"role", "content", "name", "tool_calls", "tool_call_id"}
     normalized: list[dict[str, Any]] = []
     for message in messages:
-        normalized.append({key: value for key, value in message.items() if key in allowed})
+        item = {key: value for key, value in message.items() if key in allowed}
+        content = item.get("content")
+        if isinstance(content, str) and len(content) > 12000:
+            item["content"] = content[:6000] + "\n[context trimmed]\n" + content[-6000:]
+        normalized.append(item)
+
+    max_chars = int(os.getenv("LLM_MAX_INPUT_CHARS", "24000"))
+    total = sum(len(str(item.get("content", ""))) for item in normalized)
+    if total > max_chars:
+        for item in normalized[1:-1]:
+            content = item.get("content")
+            if isinstance(content, str) and len(content) > 2000:
+                item["content"] = content[:1000] + "\n[context trimmed]\n" + content[-1000:]
+        total = sum(len(str(item.get("content", ""))) for item in normalized)
+        if total > max_chars and normalized:
+            last = normalized[-1].get("content", "")
+            if isinstance(last, str):
+                normalized[-1]["content"] = last[:max_chars]
     return normalized
 
 
@@ -99,6 +116,7 @@ class FallbackLLM(BaseLLM):
                 "model": model,
                 "messages": messages,
                 "temperature": self.temperature,
+                "max_tokens": int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "1024")),
             }
             if tools:
                 payload["tools"] = tools
@@ -126,6 +144,10 @@ class FallbackLLM(BaseLLM):
                         messages, tools, available_functions, message, provider
                     )
                 content = message.get("content")
+                if isinstance(content, list):
+                    content = "".join(
+                        part.get("text", "") for part in content if isinstance(part, dict)
+                    )
                 if not content:
                     raise ValueError("provider returned empty content")
                 self.last_provider = provider.name
