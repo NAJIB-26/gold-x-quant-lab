@@ -71,6 +71,7 @@ class FallbackLLM(BaseLLM):
         tools: Optional[List[dict]] = None,
         callbacks: Optional[List[Any]] = None,
         available_functions: Optional[Dict[str, Any]] = None,
+        **kwargs: Any,
     ) -> str:
         if isinstance(messages, str):
             messages = [{"role": "user", "content": messages}]
