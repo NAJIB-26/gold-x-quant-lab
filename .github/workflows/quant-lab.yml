@@ -24,9 +24,10 @@ jobs:
       CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
       FCC_API_KEY: ${{ secrets.FCC_API_KEY }}
 
-      LLM_PROVIDER_ORDER: ${{ vars.LLM_PROVIDER_ORDER }}
-      MODEL_GEMINI: ${{ vars.MODEL_GEMINI }}
-      MODEL_GROQ: ${{ vars.MODEL_GROQ }}
+      # Repository variables override these documented defaults when provided.
+      LLM_PROVIDER_ORDER: ${{ vars.LLM_PROVIDER_ORDER || 'gemini,groq' }}
+      MODEL_GEMINI: ${{ vars.MODEL_GEMINI || 'gemini-4-hydrogen' }}
+      MODEL_GROQ: ${{ vars.MODEL_GROQ || 'openai/gpt-oss-20b' }}
       MODEL_OPENROUTER: ${{ vars.MODEL_OPENROUTER }}
       MODEL_CEREBRAS: ${{ vars.MODEL_CEREBRAS }}
       MODEL_FCC: ${{ vars.MODEL_FCC }}
