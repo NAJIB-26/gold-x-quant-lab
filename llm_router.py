@@ -183,7 +183,10 @@ class FallbackLLM(BaseLLM):
         return self.call(messages, tools, None, available_functions)
 
     def supports_function_calling(self) -> bool:
-        return True
+        # Gemini's OpenAI-compatible endpoint requires provider-specific
+        # thought signatures that CrewAI cannot preserve across tool turns.
+        # Use CrewAI's text-tool path until a native Gemini adapter is used.
+        return False
 
     def supports_stop_words(self) -> bool:
         return False
