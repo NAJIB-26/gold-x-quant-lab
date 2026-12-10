@@ -54,6 +54,7 @@ jobs:
           python - <<'PY'
           import json
           import os
+          import urllib.error
           import urllib.request
 
           def write_env(name, value):
@@ -62,36 +63,45 @@ jobs:
                       fh.write(f"{name}={value}\n")
 
           if not os.getenv("MODEL_GEMINI") and os.getenv("GEMINI_API_KEY"):
-              url = "https://generativelanguage.googleapis.com/v1beta/models?key=" + os.environ["GEMINI_API_KEY"]
-              with urllib.request.urlopen(url, timeout=30) as response:
-                  models = json.load(response).get("models", [])
-              candidates = []
-              for item in models:
-                  methods = item.get("supportedGenerationMethods", [])
-                  name = item.get("name", "").removeprefix("models/")
-                  if name and "generateContent" in methods:
-                      candidates.append(name)
-              candidates.sort(key=lambda name: ("flash" not in name.lower(), len(name)))
-              if candidates:
-                  write_env("MODEL_GEMINI", candidates[0])
+              try:
+                  request = urllib.request.Request(
+                      "https://generativelanguage.googleapis.com/v1beta/models",
+                      headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
+                  )
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      models = json.load(response).get("models", [])
+                  candidates = []
+                  for item in models:
+                      methods = item.get("supportedGenerationMethods", [])
+                      name = item.get("name", "").removeprefix("models/")
+                      if name and "generateContent" in methods:
+                          candidates.append(name)
+                  candidates.sort(key=lambda name: ("flash" not in name.lower(), len(name)))
+                  if candidates:
+                      write_env("MODEL_GEMINI", candidates[0])
+              except urllib.error.HTTPError as exc:
+                  print(f"Gemini model discovery skipped: HTTP {exc.code}")
 
           if not os.getenv("MODEL_GROQ") and os.getenv("GROQ_API_KEY"):
               request = urllib.request.Request(
                   "https://api.groq.com/openai/v1/models",
                   headers={"Authorization": "Bearer " + os.environ["GROQ_API_KEY"]},
               )
-              with urllib.request.urlopen(request, timeout=30) as response:
-                  models = json.load(response).get("data", [])
-              candidates = [
-                  item.get("id", "") for item in models
-                  if item.get("id") and not any(
-                      marker in item["id"].lower()
-                      for marker in ("whisper", "guard", "tts", "speech")
-                  )
-              ]
-              candidates.sort(key=lambda name: ("gpt-oss" not in name.lower(), len(name)))
-              if candidates:
-                  write_env("MODEL_GROQ", candidates[0])
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      models = json.load(response).get("data", [])
+                  candidates = [
+                      item.get("id", "") for item in models
+                      if item.get("id") and not any(
+                          marker in item["id"].lower()
+                          for marker in ("whisper", "guard", "tts", "speech")
+                      )
+                  ]
+                  candidates.sort(key=lambda name: ("gpt-oss" not in name.lower(), len(name)))
+                  if candidates:
+                      write_env("MODEL_GROQ", candidates[0])
+              except urllib.error.HTTPError as exc:
+                  print(f"Groq model discovery skipped: HTTP {exc.code}")
           PY
 
       - name: Run resource check and quant crew
