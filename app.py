@@ -6,10 +6,22 @@ import os
 import streamlit as st
 from crewai import Crew, Process
 from dotenv import load_dotenv
+from streamlit.errors import StreamlitSecretNotFoundError
 
 from agents import build_agents
 from llm_router import configured_provider_names
 from tasks import build_tasks
+
+
+def load_streamlit_secrets() -> None:
+    try:
+        secrets = st.secrets
+    except StreamlitSecretNotFoundError:
+        return
+
+    for name, value in secrets.items():
+        if isinstance(value, (str, int, float, bool)):
+            os.environ.setdefault(name, str(value))
 
 
 st.set_page_config(
@@ -18,6 +30,7 @@ st.set_page_config(
     layout="wide",
 )
 load_dotenv()
+load_streamlit_secrets()
 
 st.title("Gold X Quant Lab")
 st.caption("Institutional-style, research-only XAU/USD quant workflow")
