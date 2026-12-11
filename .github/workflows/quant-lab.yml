@@ -33,6 +33,7 @@ jobs:
       MODEL_OPENROUTER: ${{ vars.MODEL_OPENROUTER }}
       MODEL_CEREBRAS: ${{ vars.MODEL_CEREBRAS }}
       MODEL_FCC: ${{ vars.MODEL_FCC }}
+      FCC_BASE_URL: ${{ vars.FCC_BASE_URL || 'http://127.0.0.1:8082/v1' }}
       MODEL_OLLAMA: ${{ vars.MODEL_OLLAMA }}
       OLLAMA_BASE_URL: ${{ vars.OLLAMA_BASE_URL }}
 
