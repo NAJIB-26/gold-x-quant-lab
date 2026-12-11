@@ -112,4 +112,15 @@ jobs:
           PY
 
       - name: Run resource check and quant crew
-        run: python main.py
+        run: |
+          set -o pipefail
+          python main.py 2>&1 | tee gold-x-quant-lab-report.txt
+
+      - name: Upload CIO report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gold-x-quant-lab-report-${{ github.run_id }}
+          path: gold-x-quant-lab-report.txt
+          if-no-files-found: warn
+          retention-days: 14

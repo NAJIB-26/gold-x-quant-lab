@@ -1,25 +1,35 @@
 # gold-x-quant-lab
 
-CrewAI sequential research workflow for an institutional-style, research-only XAU/USD quant lab.
+CrewAI sequential research workflow for an institutional-style, research-only XAU/USD quant lab. The recommended run path is GitHub Actions; no local Python, CrewAI installation, or local execution is required.
 
-## Setup
+## Run on GitHub Actions
+
+1. In the repository, open **Settings → Secrets and variables → Actions**.
+2. Add these repository secrets:
+   - `FRED_API_KEY`
+   - `TWELVE_DATA_API_KEY`
+   - At least one LLM provider key, such as `GROQ_API_KEY` or `GEMINI_API_KEY`.
+3. Optionally add repository variables for model selection. For Groq, set `MODEL_GROQ` to a model ID available to your API key. If omitted, the workflow attempts to discover a usable model. `LLM_PROVIDER_ORDER` can choose the provider order; the default is `groq,gemini`.
+4. Open **Actions → Gold X Quant Lab → Run workflow**, select `main`, and start the run. Pushes to `main` also start the workflow automatically.
+5. When the run finishes, download the `gold-x-quant-lab-report-*` artifact from its summary. It contains the run output and CIO report.
+
+The workflow runs on GitHub-hosted `ubuntu-latest` with Python 3.11. It fails closed when data credentials or a configured LLM provider are unavailable; it does not create synthetic observations, approve production deployment, or place live orders.
+
+## Optional local development
+
+Local execution is not required to run the quant lab. If developing locally, install the dependencies and provide credentials through `.env`:
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-# Fill real FRED/Twelve Data credentials and at least one LLM provider key/model.
 python main.py
 ```
 
 ## Streamlit
 
-Streamlit Cloud should use `app.py` as the main file. Run locally with:
-
-```bash
-streamlit run app.py
-```
+Streamlit is an optional dashboard; GitHub Actions can run the report without it. Streamlit deployments can provide flat secrets such as `FRED_API_KEY`, `TWELVE_DATA_API_KEY`, and `GROQ_API_KEY` in Streamlit secrets. The app loads those values for agent startup. `app.py` is the dashboard entrypoint.
 
 `llm_router.py` provides ordered failover across Gemini, Groq, OpenRouter, Cerebras, FCC, and Ollama. Configure `LLM_PROVIDER_ORDER` and the corresponding `MODEL_*` values. The router advances on quota exhaustion, rate limits, timeouts, and transient server errors. It does not retry fabricated data, and it stops with `RESOURCE_REQUEST` when no provider is configured.
 
@@ -38,4 +48,4 @@ FCC_API_KEY=
 
 Use the exact model ID returned by FCC's `/v1/models` endpoint. If FCC Proxy Authentication is enabled, set `FCC_API_KEY` to its bearer token; otherwise leave it empty. The shared LLM router supplies this provider to every CrewAI agent. FCC must be reachable from the same runtime as the app; the default loopback URL is for local use and is not reachable from GitHub-hosted runners or Streamlit Cloud. For hosted runs, configure `FCC_BASE_URL` to a trusted, securely reachable FCC endpoint and store its token as a secret. Do not expose an unauthenticated FCC server to the public internet.
 
-The runner fails closed when data credentials are missing. It does not create synthetic observations, approve production deployment, or place live orders. The CIO can approve only after the audit, trading, risk, and stress gates pass.
+The CIO can approve only after the audit, trading, risk, and stress gates pass.
