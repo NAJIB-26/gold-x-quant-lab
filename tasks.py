@@ -1,16 +1,24 @@
 """Sequential institutional workflow with explicit hard gates."""
+from datetime import date
+
 from crewai import Task
 
 
 def build_tasks(a: dict):
+    start_date = "2020-01-01"
+    end_date = date.today().isoformat()
     t_econ = Task(
         description="""Propose 3-5 falsifiable macro hypotheses for XAU/USD using rates, inflation, real yields, and the yield curve. Define each target, horizon, expected sign, and failure condition. Request missing resources explicitly.""",
         expected_output="A hypothesis register with measurable definitions and RESOURCE_REQUEST entries where needed.",
         agent=a["economist"],
     )
     t_data = Task(
-        description="""Using the hypotheses, obtain only real data from FRED and Twelve Data through the available tools. Validate timestamps, revisions, missingness, units, and point-in-time availability. Do not impute silently. If credentials or a symbol are absent, stop with RESOURCE_REQUEST.""",
-        expected_output="A data-lineage and quality report, or a precise RESOURCE_REQUEST.",
+        description=f"""Acquire the required datasets using the available tools; do not infer availability from credentials or claim a fetch succeeded without a tool response.
+
+Call fetch_fred_series separately for each exact series ID: DFII10, DGS10, DGS2, and T10YIE. For every call use start_date="{start_date}" and end_date="{end_date}".
+Call fetch_twelve_data_time_series with symbol="XAU/USD", interval="1day", start_date="{start_date}", and end_date="{end_date}".
+Then validate each returned CSV with validate_time_order_and_missingness using its date column ("date" for FRED and "datetime" for Twelve Data). Report each tool result, row count, date range, units, and any errors. Mark a dataset acquired only if its fetch tool returned data. If a call fails, identify that exact series or symbol in RESOURCE_REQUEST and do not substitute or fabricate data.""",
+        expected_output="A verified lineage report for all four required FRED series and XAU/USD, based only on tool responses, or exact RESOURCE_REQUEST entries for failed fetches.",
         agent=a["data_engineer"],
         context=[t_econ],
     )
