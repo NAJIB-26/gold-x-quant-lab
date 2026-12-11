@@ -21,6 +21,7 @@ class Provider:
     model_env: str
     default_model: str | None = None
     local: bool = False
+    base_url_env: str | None = None
 
 
 PROVIDERS = {
@@ -28,7 +29,14 @@ PROVIDERS = {
     "groq": Provider("groq", "https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY", "MODEL_GROQ"),
     "openrouter": Provider("openrouter", "https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY", "MODEL_OPENROUTER"),
     "cerebras": Provider("cerebras", "https://api.cerebras.ai/v1/chat/completions", "CEREBRAS_API_KEY", "MODEL_CEREBRAS"),
-    "fcc": Provider("fcc", "http://127.0.0.1:8082/v1/chat/completions", "FCC_API_KEY", "MODEL_FCC", local=True),
+    "fcc": Provider(
+        "fcc",
+        "http://127.0.0.1:8082/v1/chat/completions",
+        "FCC_API_KEY",
+        "MODEL_FCC",
+        local=True,
+        base_url_env="FCC_BASE_URL",
+    ),
     "ollama": Provider("ollama", "http://127.0.0.1:11434/v1/chat/completions", "OLLAMA_API_KEY", "MODEL_OLLAMA", local=True),
 }
 
@@ -55,6 +63,13 @@ def _configured_providers() -> list[Provider]:
 
 def configured_provider_names() -> list[str]:
     return [p.name for p in _configured_providers()]
+
+
+def _provider_endpoint(provider: Provider) -> str:
+    base_url = os.getenv(provider.base_url_env) if provider.base_url_env else None
+    if base_url:
+        return f"{base_url.rstrip('/')}/chat/completions"
+    return provider.endpoint
 
 
 def _normalize_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -122,7 +137,7 @@ class FallbackLLM(BaseLLM):
                 payload["tools"] = tools
             try:
                 response = requests.post(
-                    provider.endpoint,
+                    _provider_endpoint(provider),
                     headers={
                         "Authorization": f"Bearer {api_key}",
                         "Content-Type": "application/json",
