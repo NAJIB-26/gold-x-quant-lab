@@ -12,6 +12,8 @@ from typing import Any, Dict, List, Optional, Union
 import requests
 from crewai import BaseLLM
 
+DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-chat"
+
 
 @dataclass(frozen=True)
 class Provider:
@@ -27,7 +29,13 @@ class Provider:
 PROVIDERS = {
     "gemini": Provider("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "GEMINI_API_KEY", "MODEL_GEMINI"),
     "groq": Provider("groq", "https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY", "MODEL_GROQ"),
-    "openrouter": Provider("openrouter", "https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY", "MODEL_OPENROUTER"),
+    "openrouter": Provider(
+        "openrouter",
+        "https://openrouter.ai/api/v1/chat/completions",
+        "OPENROUTER_API_KEY",
+        "MODEL_OPENROUTER",
+        default_model=DEFAULT_OPENROUTER_MODEL,
+    ),
     "cerebras": Provider("cerebras", "https://api.cerebras.ai/v1/chat/completions", "CEREBRAS_API_KEY", "MODEL_CEREBRAS"),
     "fcc": Provider(
         "fcc",
@@ -44,7 +52,7 @@ RETRYABLE_STATUS = {402, 408, 409, 425, 429, 500, 502, 503, 504}
 
 
 def _configured_providers() -> list[Provider]:
-    order = os.getenv("LLM_PROVIDER_ORDER", "openrouter,gemini,cerebras,fcc,ollama")
+    order = os.getenv("LLM_PROVIDER_ORDER", "openrouter")
     selected: list[Provider] = []
     for raw_name in order.split(","):
         name = raw_name.strip().lower()

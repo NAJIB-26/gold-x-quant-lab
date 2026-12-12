@@ -18,6 +18,8 @@ COMMON = (
 
 
 def build_agents() -> dict[str, Agent]:
+    # One shared LLM keeps the OpenRouter model and provider state consistent
+    # across all eight agents.
     llm = build_llm()
     economist = Agent(
         role="Economist", goal="Generate testable macroeconomic hypotheses for XAU/USD.",

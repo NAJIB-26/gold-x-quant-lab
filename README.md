@@ -8,8 +8,8 @@ CrewAI sequential research workflow for an institutional-style, research-only XA
 2. Add these repository secrets:
    - `FRED_API_KEY`
    - `TWELVE_DATA_API_KEY`
-   - At least one LLM provider key, such as `GROQ_API_KEY` or `GEMINI_API_KEY`.
-3. Optionally add repository variables for model selection. For Groq, set `MODEL_GROQ` to a model ID available to your API key. If omitted, the workflow attempts to discover a usable model. `LLM_PROVIDER_ORDER` can choose the provider order; the default is `groq,gemini`.
+   - `OPENROUTER_API_KEY`
+3. Optionally add the repository variable `MODEL_OPENROUTER`. If omitted, the workflow uses `deepseek/deepseek-chat`. `LLM_PROVIDER_ORDER` defaults to `openrouter`.
 4. Open **Actions → Gold X Quant Lab → Run workflow**, select `main`, and start the run. Pushes to `main` also start the workflow automatically.
 5. When the run finishes, download the `gold-x-quant-lab-report-*` artifact from its summary. It contains the run output and CIO report.
 
@@ -29,9 +29,9 @@ python main.py
 
 ## Streamlit
 
-Streamlit is an optional dashboard; GitHub Actions can run the report without it. Streamlit deployments can provide flat secrets such as `FRED_API_KEY`, `TWELVE_DATA_API_KEY`, and `GROQ_API_KEY` in Streamlit secrets. The app loads those values for agent startup. `app.py` is the dashboard entrypoint.
+Streamlit is an optional dashboard; GitHub Actions can run the report without it. Streamlit deployments can provide flat secrets such as `FRED_API_KEY`, `TWELVE_DATA_API_KEY`, and `OPENROUTER_API_KEY` in Streamlit secrets. The app loads those values for agent startup. `app.py` is the dashboard entrypoint.
 
-`llm_router.py` provides ordered failover across Gemini, Groq, OpenRouter, Cerebras, FCC, and Ollama. Configure `LLM_PROVIDER_ORDER` and the corresponding `MODEL_*` values. The router advances on quota exhaustion, rate limits, timeouts, and transient server errors. It does not retry fabricated data, and it stops with `RESOURCE_REQUEST` when no provider is configured.
+`llm_router.py` provides OpenRouter by default and retains optional ordered failover for other explicitly configured providers. Configure `LLM_PROVIDER_ORDER` and the corresponding `MODEL_*` values when needed. The router advances on quota exhaustion, rate limits, timeouts, and transient server errors. It does not retry fabricated data, and it stops with `RESOURCE_REQUEST` when no provider is configured.
 
 ## تشغيل الوكلاء على GitHub فقط
 
