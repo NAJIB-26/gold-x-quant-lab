@@ -1,48 +1,131 @@
-"""Run the sequential quant-lab crew with multi-provider LLM failover."""
+"""Run the sequential quant-lab crew and persist structured gate artifacts."""
 from __future__ import annotations
 
+import json
 import os
+from datetime import datetime, timezone
+from pathlib import Path
 
 from crewai import Crew, Process
 from dotenv import load_dotenv
 
 from agents import build_agents
+from gate_results import (
+    GateResult,
+    blocked_result,
+    calculate_cio_decision,
+    parse_gate_output,
+    save_gate_result,
+    save_run_manifest,
+)
 from llm_router import configured_provider_names
 from runtime_config import load_runtime_secrets
 from tasks import build_tasks
 
 
 REQUIRED_DATA_ENV = ("FRED_API_KEY", "TWELVE_DATA_API_KEY")
+REQUIRED_GATES = ("DATA_GATE", "AUDIT_GATE", "TRADING_GATE", "RISK_GATE", "STRESS_GATE")
+GATE_TASK_INDEX = {
+    "DATA_GATE": 1,
+    "AUDIT_GATE": 3,
+    "TRADING_GATE": 4,
+    "RISK_GATE": 5,
+    "STRESS_GATE": 6,
+}
+
+
+def _run_id() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _artifact_paths(run_id: str) -> tuple[Path, Path]:
+    root = Path("artifacts") / run_id
+    return root / "gates", root / "run_manifest.json"
+
+
+def _save_blocked_run(run_id: str, reason: str, resource: str | None = None) -> int:
+    gate_dir, manifest_path = _artifact_paths(run_id)
+    gates: dict[str, dict] = {}
+    for gate in REQUIRED_GATES:
+        result = blocked_result(gate, run_id, reason, resource=resource)
+        save_gate_result(result, gate_dir)
+        gates[gate] = result.to_dict()
+    cio = calculate_cio_decision(gates)
+    save_gate_result(cio, gate_dir)
+    paths = {gate: str(gate_dir / f"{gate.lower()}.json") for gate in (*REQUIRED_GATES, "CIO_GATE")}
+    save_run_manifest(run_id, paths, cio, manifest_path)
+    print(f"RESOURCE_REQUEST: {reason}")
+    print(f"Artifacts written to {manifest_path}")
+    return 2
+
+
+def _raw_task_outputs(result: object) -> list[str]:
+    outputs = getattr(result, "tasks_output", []) or []
+    return [str(getattr(item, "raw", item)) for item in outputs]
+
+
+def _write_final_report(run_id: str, cio: GateResult, manifest_path: Path) -> Path:
+    report_path = Path("artifacts") / f"gold-x-quant-lab-report-{run_id}.txt"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(
+        "=== FINAL CIO GATE ===\n"
+        + json.dumps(cio.to_dict(), ensure_ascii=False, indent=2)
+        + f"\n\nManifest: {manifest_path}\n",
+        encoding="utf-8",
+    )
+    return report_path
 
 
 def main() -> int:
     load_dotenv()
     load_runtime_secrets()
+    run_id = _run_id()
     missing_data = [name for name in REQUIRED_DATA_ENV if not os.getenv(name)]
     providers = configured_provider_names()
     if missing_data or not providers:
-        print("RESOURCE_REQUEST")
-        if missing_data:
-            print("Missing data credentials: " + ", ".join(missing_data))
-        if not providers:
-            print("Configure at least one LLM provider key+model, or start FCC/Ollama.")
-        print("No crew run started; no data or LLM response was fabricated.")
-        return 2
+        missing = ", ".join(missing_data) if missing_data else "an LLM provider key and model"
+        return _save_blocked_run(run_id, f"Missing required resource(s): {missing}", resource=missing)
 
     print("LLM provider order: " + " -> ".join(providers))
-    agents = build_agents()
-    tasks = build_tasks(agents)
-    crew = Crew(
-        agents=list(agents.values()),
-        tasks=tasks,
-        process=Process.sequential,
-        verbose=True,
-        memory=False,
-    )
-    result = crew.kickoff()
-    print("\n=== FINAL CIO REPORT ===\n")
-    print(result)
-    return 0
+    gate_dir, manifest_path = _artifact_paths(run_id)
+    try:
+        agents = build_agents()
+        tasks = build_tasks(agents)
+        crew = Crew(
+            agents=list(agents.values()),
+            tasks=tasks,
+            process=Process.sequential,
+            verbose=True,
+            memory=False,
+        )
+        crew_result = crew.kickoff()
+        raw_outputs = _raw_task_outputs(crew_result)
+    except Exception as exc:
+        reason = f"Crew execution failed before reliable gate output: {type(exc).__name__}: {exc}"
+        return _save_blocked_run(run_id, reason, resource="successful CrewAI execution")
+
+    gates: dict[str, dict] = {}
+    for gate, task_index in GATE_TASK_INDEX.items():
+        raw = raw_outputs[task_index] if task_index < len(raw_outputs) else None
+        parsed = parse_gate_output(raw, expected_gate=gate, run_id=run_id)
+        save_gate_result(parsed, gate_dir)
+        gates[gate] = parsed.to_dict()
+
+    # CIO is calculated from validated files, not from an LLM's prose or status claim.
+    cio = calculate_cio_decision(gates)
+    save_gate_result(cio, gate_dir)
+    gate_paths = {
+        gate: str(gate_dir / f"{gate.lower()}.json")
+        for gate in (*REQUIRED_GATES, "CIO_GATE")
+    }
+    save_run_manifest(run_id, gate_paths, cio, manifest_path)
+    report_path = _write_final_report(run_id, cio, manifest_path)
+
+    print("\n=== FINAL CIO DECISION ===\n")
+    print(json.dumps(cio.to_dict(), ensure_ascii=False, indent=2))
+    print(f"Run manifest: {manifest_path}")
+    print(f"Human-readable report: {report_path}")
+    return 0 if cio.status == "GO_FOR_FURTHER_RESEARCH" else 2
 
 
 if __name__ == "__main__":

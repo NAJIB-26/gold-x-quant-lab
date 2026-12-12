@@ -92,13 +92,20 @@ jobs:
       - name: Run resource check and quant crew
         run: |
           set -o pipefail
-          python main.py 2>&1 | tee gold-x-quant-lab-report.txt
+          mkdir -p artifacts
+          python main.py 2>&1 | tee artifacts/runner-output.txt
 
-      - name: Upload CIO report
+      - name: Validate structured gate artifacts
+        if: always()
+        run: |
+          python -m unittest discover -s tests -p 'test_*.py' -v
+          python scripts/validate_gate_artifacts.py
+
+      - name: Upload gate artifacts and CIO report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gold-x-quant-lab-report-${{ github.run_id }}
-          path: gold-x-quant-lab-report.txt
-          if-no-files-found: warn
+          name: gold-x-quant-lab-artifacts-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: error
           retention-days: 14

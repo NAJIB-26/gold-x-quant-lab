@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NAJIB-26/gold-x-quant-lab/schemas/gate_result.schema.json",
+  "title": "Gold X Gate Result",
+  "description": "Machine-readable result emitted by a Gold X research gate.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "gate",
+    "status",
+    "generated_at_utc",
+    "run_id",
+    "summary",
+    "metrics",
+    "thresholds",
+    "evidence",
+    "blocking_reasons",
+    "resource_requests"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "gate": {
+      "type": "string",
+      "enum": [
+        "DATA_GATE",
+        "AUDIT_GATE",
+        "TRADING_GATE",
+        "RISK_GATE",
+        "STRESS_GATE",
+        "CIO_GATE"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "PASS",
+        "FAIL",
+        "BLOCKED",
+        "NO_GO",
+        "GO_FOR_FURTHER_RESEARCH"
+      ]
+    },
+    "generated_at_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/evidence"
+      }
+    },
+    "blocking_reasons": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "resource_requests": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/resource_request"
+      }
+    }
+  },
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "description"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "file",
+            "metric",
+            "tool_result",
+            "dataset",
+            "code_reference"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": ["string", "null"]
+        },
+        "value": {},
+        "sha256": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "resource_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resource", "reason"],
+      "properties": {
+        "resource": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "required_for": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
