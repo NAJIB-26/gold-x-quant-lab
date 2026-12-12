@@ -206,10 +206,10 @@ class FallbackLLM(BaseLLM):
         return self.call(messages, tools, None, available_functions)
 
     def supports_function_calling(self) -> bool:
-        # Gemini's OpenAI-compatible endpoint requires provider-specific
-        # thought signatures that CrewAI cannot preserve across tool turns.
-        # Use CrewAI's text-tool path until a native Gemini adapter is used.
-        return False
+        # OpenRouter exposes the standard OpenAI tool-call protocol. CrewAI's
+        # text-tool fallback lets models claim that data tools were used even
+        # when no tool call occurred, so use native calls for the default path.
+        return bool(self.providers) and self.providers[0].name == "openrouter"
 
     def supports_stop_words(self) -> bool:
         return False
