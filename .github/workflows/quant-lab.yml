@@ -101,6 +101,41 @@ jobs:
           python -m unittest discover -s tests -p 'test_*.py' -v
           python scripts/validate_gate_artifacts.py
 
+      - name: Publish CIO summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          manifests = sorted(Path("artifacts").glob("*/run_manifest.json"))
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not summary_path:
+              raise SystemExit("GITHUB_STEP_SUMMARY is unavailable")
+          with open(summary_path, "a", encoding="utf-8") as summary:
+              summary.write("# Gold X Quant Lab\n\n")
+              if not manifests:
+                  summary.write("**Status:** `NO_MANIFEST`\n\n")
+                  summary.write("No run manifest was produced. Check the runner output.\n")
+              else:
+                  manifest_path = manifests[-1]
+                  manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                  status = manifest.get("overall_status", "UNKNOWN")
+                  blocking = manifest.get("blocking_gates", [])
+                  summary.write(f"**Status:** `{status}`\n\n")
+                  summary.write(f"**Run ID:** `{manifest.get('run_id', 'unknown')}`\n\n")
+                  summary.write(
+                      "**Blocking gates:** "
+                      + (", ".join(f"`{item}`" for item in blocking) or "None")
+                      + "\n\n"
+                  )
+                  summary.write("## Gate files\n\n")
+                  summary.write("| Gate | File |\n|---|---|\n")
+                  for gate, path in manifest.get("gates", {}).items():
+                      summary.write(f"| `{gate}` | `{path}` |\n")
+          PY
+
       - name: Upload gate artifacts and CIO report
         if: always()
         uses: actions/upload-artifact@v4
