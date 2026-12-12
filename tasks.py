@@ -49,7 +49,10 @@ data. If a call fails, add an exact resource_requests item and use BLOCKED or FA
         description="""Design and implement a research-only XGBoost experiment. Put preprocessing in a
 Pipeline. Use sequential non-overlapping test blocks, purge at least the target horizon
 before each test block, and an explicit embargo after each test block. Report fold-level
-results, calibration, turnover, and limitations. Do not tune on the final holdout.
+results, calibration, turnover, and limitations. Report executable performance metrics
+separately for the 2008 and 2020 crisis periods when those periods exist in the supplied
+data, including the period date range, observations, return or loss, and drawdown. Do not
+treat a date range alone as a performance metric. Do not tune on the final holdout.
 Do not claim execution or metrics without executable evidence.""",
         expected_output="Reproducible experiment code and results with explicit split indices and no fabricated metrics.",
         agent=a["quant"],

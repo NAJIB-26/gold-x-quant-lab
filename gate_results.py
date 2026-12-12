@@ -176,7 +176,7 @@ def parse_gate_output(
     expected_gate: str,
     run_id: str,
 ) -> GateResult:
-    """Parse one agent response, accepting bare JSON or a single JSON code block."""
+    """Parse one agent response, accepting JSON embedded in surrounding prose."""
     if not raw or not raw.strip():
         return blocked_result(expected_gate, run_id, "Agent returned no structured JSON output.")
     text = raw.strip()
@@ -184,23 +184,35 @@ def parse_gate_output(
     fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL | re.IGNORECASE)
     if fenced:
         candidates.insert(0, fenced.group(1))
+    decoder = json.JSONDecoder()
+    for index, character in enumerate(text):
+        if character != "{":
+            continue
+        try:
+            decoded, end = decoder.raw_decode(text[index:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(decoded, dict):
+            candidates.insert(0, text[index : index + end])
+            break
+
     payload: dict[str, Any] | None = None
     parse_error = "invalid JSON"
     for candidate in candidates:
         try:
             decoded = json.loads(candidate)
             if isinstance(decoded, dict):
-                payload = decoded
-                break
+                decoded.setdefault("run_id", run_id)
+                decoded.setdefault("schema_version", SCHEMA_VERSION)
+                errors = validate_gate_result(decoded, expected_gate=expected_gate)
+                if not errors:
+                    payload = decoded
+                    break
+                parse_error = "Agent JSON failed validation: " + "; ".join(errors)
         except json.JSONDecodeError as exc:
             parse_error = f"invalid JSON: {exc.msg}"
     if payload is None:
         return blocked_result(expected_gate, run_id, parse_error)
-    payload.setdefault("run_id", run_id)
-    payload.setdefault("schema_version", SCHEMA_VERSION)
-    errors = validate_gate_result(payload, expected_gate=expected_gate)
-    if errors:
-        return blocked_result(expected_gate, run_id, "Agent JSON failed validation: " + "; ".join(errors))
     return GateResult(
         gate=payload["gate"], status=payload["status"], summary=payload["summary"],
         run_id=payload["run_id"], generated_at_utc=payload["generated_at_utc"],

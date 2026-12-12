@@ -42,6 +42,19 @@ class GateResultsTests(unittest.TestCase):
         self.assertTrue(result.blocking_reasons)
         self.assertEqual(validate_gate_result(result), [])
 
+    def test_json_embedded_in_agent_prose_is_accepted(self):
+        raw = (
+            "Here is the validated result:\n"
+            '{"schema_version":"1.0","gate":"DATA_GATE","status":"PASS",'
+            '"generated_at_utc":"2026-01-01T00:00:00Z","run_id":"unit-json",'
+            '"summary":"Data validated.","metrics":{},"thresholds":{},'
+            '"evidence":[{"type":"dataset","description":"FRED data"}],'
+            '"blocking_reasons":[],"resource_requests":[]}\n'
+            "End."
+        )
+        result = parse_gate_output(raw, expected_gate="DATA_GATE", run_id="unit-json")
+        self.assertEqual(result.status, "PASS")
+
     def test_cio_decision_is_deterministic(self):
         gates = {}
         for name in ("DATA_GATE", "AUDIT_GATE", "TRADING_GATE", "RISK_GATE", "STRESS_GATE"):
