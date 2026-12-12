@@ -51,9 +51,12 @@ Pipeline. Use sequential non-overlapping test blocks, purge at least the target 
 before each test block, and an explicit embargo after each test block. Report fold-level
 results, calibration, turnover, and limitations. Report executable performance metrics
 separately for the 2008 and 2020 crisis periods when those periods exist in the supplied
-data, including the period date range, observations, return or loss, and drawdown. Do not
-treat a date range alone as a performance metric. Do not tune on the final holdout.
-Do not claim execution or metrics without executable evidence.""",
+data, including the period date range, observations, return or loss, and drawdown. The
+orchestrator also runs the deterministic xau_usd_20d_momentum_reference backtest from
+backtest.py and stores crisis_2008.json and crisis_2020.json; never replace those files
+with prose or fabricate XGBoost metrics. Do not treat a date range alone as a performance
+metric. Do not tune on the final holdout. Do not claim execution or metrics without
+executable evidence.""",
         expected_output="Reproducible experiment code and results with explicit split indices and no fabricated metrics.",
         agent=a["quant"],
         context=[t_econ, t_data],
@@ -99,8 +102,10 @@ Set gate=\"RISK_GATE\" and include drawdown metrics, limit thresholds, and evide
     )
     t_devil = Task(
         description=f"""Only if RISK_GATE is PASS, attack the model across 2008 and 2020 when those
-periods exist in supplied data, plus alternate block offsets, costs, and regimes.
-Do not manufacture crisis results when data are absent; issue a resource request.
+periods exist in supplied data, plus alternate block offsets, costs, and regimes. Review
+the deterministic crisis reports produced by backtest.py when present, including their
+status, SHA-backed file evidence, costs, and baseline comparison. Do not manufacture
+crisis results when data are absent; issue a resource request.
 
 {JSON_RULES}
 Set gate=\"STRESS_GATE\" and include tested-period and sensitivity evidence.

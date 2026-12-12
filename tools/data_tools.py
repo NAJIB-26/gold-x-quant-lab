@@ -3,11 +3,19 @@ from __future__ import annotations
 
 import os
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import requests
 from crewai.tools import tool
+
+
+def _save_input_dataset(name: str, csv_text: str) -> None:
+    """Persist fetched research input for deterministic downstream backtests."""
+    directory = Path(os.getenv("ARTIFACT_INPUT_DIR", "artifacts/input_data"))
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / name).write_text(csv_text, encoding="utf-8")
 
 
 def _required_env(name: str) -> str:
@@ -73,7 +81,9 @@ def fetch_twelve_data_time_series(symbol: str, interval: str, start_date: str, e
     frame = pd.DataFrame(values)
     frame["datetime"] = pd.to_datetime(frame["datetime"], errors="coerce", utc=True)
     frame = frame.dropna(subset=["datetime"]).sort_values("datetime")
-    return frame.to_csv(index=False)
+    csv_text = frame.to_csv(index=False)
+    _save_input_dataset("XAU_USD.csv", csv_text)
+    return csv_text
 
 
 @tool("validate_time_order_and_missingness")

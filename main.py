@@ -10,13 +10,16 @@ from crewai import Crew, Process
 from dotenv import load_dotenv
 
 from agents import build_agents
+from backtest import run_crisis_backtest_reports
 from gate_results import (
+    Evidence,
     GateResult,
     blocked_result,
     calculate_cio_decision,
     parse_gate_output,
     save_gate_result,
     save_run_manifest,
+    sha256_file,
 )
 from llm_router import configured_provider_names
 from runtime_config import load_runtime_secrets
@@ -64,16 +67,58 @@ def _raw_task_outputs(result: object) -> list[str]:
     return [str(getattr(item, "raw", item)) for item in outputs]
 
 
-def _write_final_report(run_id: str, cio: GateResult, manifest_path: Path) -> Path:
+def _write_final_report(
+    run_id: str,
+    cio: GateResult,
+    manifest_path: Path,
+    backtest_paths: dict[str, Path],
+) -> Path:
     report_path = Path("artifacts") / f"gold-x-quant-lab-report-{run_id}.txt"
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(
         "=== FINAL CIO GATE ===\n"
         + json.dumps(cio.to_dict(), ensure_ascii=False, indent=2)
-        + f"\n\nManifest: {manifest_path}\n",
+        + f"\n\nManifest: {manifest_path}\n"
+        + "\nCrisis backtest reports:\n"
+        + "\n".join(f"- {name}: {path}" for name, path in backtest_paths.items())
+        + "\n",
         encoding="utf-8",
     )
     return report_path
+
+
+def _attach_backtest_to_stress_gate(
+    result: GateResult, backtest_paths: dict[str, Path]
+) -> GateResult:
+    """Make the deterministic crisis reports part of the stress-gate evidence."""
+    statuses: dict[str, str] = {}
+    for crisis in ("2008", "2020"):
+        path = backtest_paths[crisis]
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        statuses[crisis] = str(payload.get("status", "BLOCKED"))
+        result.evidence.append(
+            Evidence(
+                type="file",
+                description=f"Deterministic crisis {crisis} backtest report",
+                path=str(path),
+                value={
+                    "status": payload.get("status"),
+                    "net_return_pct": payload.get("net_return_pct"),
+                    "max_drawdown_pct": payload.get("max_drawdown_pct"),
+                    "annualized_volatility_pct": payload.get("annualized_volatility_pct"),
+                    "observations": payload.get("observations"),
+                    "trades": payload.get("trades"),
+                },
+                sha256=sha256_file(path),
+            )
+        )
+    result.metrics["deterministic_crisis_backtest_status"] = statuses
+    if any(status != "COMPUTED" for status in statuses.values()):
+        result.status = "BLOCKED"
+        result.blocking_reasons.append(
+            "Deterministic crisis backtest did not produce computed reports for both 2008 and 2020."
+        )
+    return result
 
 
 def main() -> int:
@@ -104,10 +149,17 @@ def main() -> int:
         reason = f"Crew execution failed before reliable gate output: {type(exc).__name__}: {exc}"
         return _save_blocked_run(run_id, reason, resource="successful CrewAI execution")
 
+    backtest_paths = run_crisis_backtest_reports(
+        "artifacts/input_data/XAU_USD.csv",
+        Path("artifacts") / run_id / "backtest",
+    )
+
     gates: dict[str, dict] = {}
     for gate, task_index in GATE_TASK_INDEX.items():
         raw = raw_outputs[task_index] if task_index < len(raw_outputs) else None
         parsed = parse_gate_output(raw, expected_gate=gate, run_id=run_id)
+        if gate == "STRESS_GATE":
+            parsed = _attach_backtest_to_stress_gate(parsed, backtest_paths)
         save_gate_result(parsed, gate_dir)
         gates[gate] = parsed.to_dict()
 
@@ -119,12 +171,15 @@ def main() -> int:
         for gate in (*REQUIRED_GATES, "CIO_GATE")
     }
     save_run_manifest(run_id, gate_paths, cio, manifest_path)
-    report_path = _write_final_report(run_id, cio, manifest_path)
+    report_path = _write_final_report(run_id, cio, manifest_path, backtest_paths)
 
     print("\n=== FINAL CIO DECISION ===\n")
     print(json.dumps(cio.to_dict(), ensure_ascii=False, indent=2))
     print(f"Run manifest: {manifest_path}")
     print(f"Human-readable report: {report_path}")
+    print("Crisis backtest reports:")
+    for name, path in backtest_paths.items():
+        print(f"  {name}: {path}")
     # A completed run may legitimately produce NO_GO when a research gate
     # rejects the evidence. The manifest/report carry that decision; reserve
     # a non-zero exit code for failures before a reliable run is produced.
