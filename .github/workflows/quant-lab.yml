@@ -135,6 +135,8 @@ jobs:
                   for gate, path in manifest.get("gates", {}).items():
                       summary.write(f"| `{gate}` | `{path}` |\n")
           PY
+          printf '%s\n' '--- CIO summary written to GITHUB_STEP_SUMMARY ---'
+          cat "$GITHUB_STEP_SUMMARY"
 
       - name: Upload gate artifacts and CIO report
         if: always()
