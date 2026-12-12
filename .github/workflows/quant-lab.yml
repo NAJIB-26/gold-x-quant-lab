@@ -19,15 +19,13 @@ jobs:
       TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
 
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
       FCC_API_KEY: ${{ secrets.FCC_API_KEY }}
 
       # Repository variables take precedence; otherwise the next step discovers accessible models.
-      LLM_PROVIDER_ORDER: ${{ vars.LLM_PROVIDER_ORDER || 'groq,gemini' }}
+      LLM_PROVIDER_ORDER: ${{ vars.LLM_PROVIDER_ORDER || 'openrouter,gemini' }}
       MODEL_GEMINI: ${{ vars.MODEL_GEMINI }}
-      MODEL_GROQ: ${{ vars.MODEL_GROQ }}
       LLM_MAX_INPUT_CHARS: ${{ vars.LLM_MAX_INPUT_CHARS || '24000' }}
       LLM_MAX_OUTPUT_TOKENS: ${{ vars.LLM_MAX_OUTPUT_TOKENS || '1024' }}
       MODEL_OPENROUTER: ${{ vars.MODEL_OPENROUTER }}
@@ -89,26 +87,6 @@ jobs:
               except urllib.error.HTTPError as exc:
                   print(f"Gemini model discovery skipped: HTTP {exc.code}")
 
-          if not os.getenv("MODEL_GROQ") and os.getenv("GROQ_API_KEY"):
-              request = urllib.request.Request(
-                  "https://api.groq.com/openai/v1/models",
-                  headers={"Authorization": "Bearer " + os.environ["GROQ_API_KEY"]},
-              )
-              try:
-                  with urllib.request.urlopen(request, timeout=30) as response:
-                      models = json.load(response).get("data", [])
-                  candidates = [
-                      item.get("id", "") for item in models
-                      if item.get("id") and not any(
-                          marker in item["id"].lower()
-                          for marker in ("whisper", "guard", "tts", "speech")
-                      )
-                  ]
-                  candidates.sort(key=lambda name: ("gpt-oss" not in name.lower(), len(name)))
-                  if candidates:
-                      write_env("MODEL_GROQ", candidates[0])
-              except urllib.error.HTTPError as exc:
-                  print(f"Groq model discovery skipped: HTTP {exc.code}")
           PY
 
       - name: Run resource check and quant crew
