@@ -44,7 +44,7 @@ class GateResultsTests(unittest.TestCase):
 
     def test_json_embedded_in_agent_prose_is_accepted(self):
         raw = (
-            "Here is the validated result:\n"
+            "Metadata: {\"attempt\":1}\nHere is the validated result:\n"
             '{"schema_version":"1.0","gate":"DATA_GATE","status":"PASS",'
             '"generated_at_utc":"2026-01-01T00:00:00Z","run_id":"unit-json",'
             '"summary":"Data validated.","metrics":{},"thresholds":{},'

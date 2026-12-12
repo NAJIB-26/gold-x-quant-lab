@@ -73,7 +73,10 @@ Set gate=\"AUDIT_GATE\". Include one metric per rule and code-reference evidence
     t_trader = Task(
         description=f"""Only if AUDIT_GATE is PASS, assess implementability. Require declared commissions,
 spread/slippage, rebalance timing, liquidity assumptions, turnover, and position sizing.
-Run the trading-cost gate. If audit failed or evidence is missing, return BLOCKED.
+Use the conservative research assumptions commission_bps=5.0 and slippage_bps=2.0
+unless supplied evidence supports higher costs. Call check_trading_costs with those
+numeric values, state the result, and document a liquid XAU/USD assumption. If audit
+failed or evidence is missing, return BLOCKED.
 
 {JSON_RULES}
 Set gate=\"TRADING_GATE\" and include cost-tool evidence and thresholds.

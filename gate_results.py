@@ -194,7 +194,6 @@ def parse_gate_output(
             continue
         if isinstance(decoded, dict):
             candidates.insert(0, text[index : index + end])
-            break
 
     payload: dict[str, Any] | None = None
     parse_error = "invalid JSON"
