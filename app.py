@@ -10,6 +10,7 @@ from streamlit.errors import StreamlitSecretNotFoundError
 
 from agents import build_agents
 from llm_router import configured_provider_names
+from runtime_config import load_runtime_secrets
 from tasks import build_tasks
 
 
@@ -30,15 +31,13 @@ st.set_page_config(
     layout="wide",
 )
 load_dotenv()
-load_streamlit_secrets()
+load_runtime_secrets()
 
 st.title("Gold X Quant Lab")
 st.caption("Institutional-style, research-only XAU/USD quant workflow")
 
 missing_data = [
-    name
-    for name in ("FRED_API_KEY", "TWELVE_DATA_API_KEY")
-    if not os.getenv(name)
+    name for name in ("FRED_API_KEY", "TWELVE_DATA_API_KEY") if not os.getenv(name)
 ]
 providers = configured_provider_names()
 

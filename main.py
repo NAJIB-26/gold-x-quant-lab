@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 
 from agents import build_agents
 from llm_router import configured_provider_names
+from runtime_config import load_runtime_secrets
 from tasks import build_tasks
 
 
@@ -16,6 +17,7 @@ REQUIRED_DATA_ENV = ("FRED_API_KEY", "TWELVE_DATA_API_KEY")
 
 def main() -> int:
     load_dotenv()
+    load_runtime_secrets()
     missing_data = [name for name in REQUIRED_DATA_ENV if not os.getenv(name)]
     providers = configured_provider_names()
     if missing_data or not providers:

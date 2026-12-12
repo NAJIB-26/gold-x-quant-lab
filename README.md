@@ -33,6 +33,16 @@ Streamlit is an optional dashboard; GitHub Actions can run the report without it
 
 `llm_router.py` provides ordered failover across Gemini, Groq, OpenRouter, Cerebras, FCC, and Ollama. Configure `LLM_PROVIDER_ORDER` and the corresponding `MODEL_*` values. The router advances on quota exhaustion, rate limits, timeouts, and transient server errors. It does not retry fabricated data, and it stops with `RESOURCE_REQUEST` when no provider is configured.
 
+## تشغيل الوكلاء على GitHub فقط
+
+التشغيل البحثي الكامل يتم عبر **GitHub Actions** على خادم `ubuntu-latest`، وليس على جهاز المستخدم. افتح تبويب **Actions**، اختر **Gold X Quant Lab**، ثم اضغط **Run workflow**. بعد انتهاء التشغيل حمّل ملف `gold-x-quant-lab-report-*` من قسم **Artifacts** لرؤية تقرير CIO.
+
+أضف مفاتيح البيانات ومزود النموذج في **Settings → Secrets and variables → Actions**. المفاتيح المطلوبة هي `FRED_API_KEY` و`TWELVE_DATA_API_KEY` و`OPENROUTER_API_KEY`. ضع اسم نموذج Gemini المتاح عبر OpenRouter في متغير المستودع `MODEL_OPENROUTER`، مثل `google/gemini-2.0-flash-001` بعد التحقق من توفره في كتالوج OpenRouter. اضبط `LLM_PROVIDER_ORDER` على `openrouter,gemini`، واجعل `GEMINI_API_KEY` و`MODEL_GEMINI` احتياطياً اختيارياً. لا تحتاج إلى تثبيت Python أو CrewAI أو تشغيل `main.py` على جهازك.
+
+### Streamlit Cloud secrets
+
+In Streamlit Cloud, add the values under **App settings → Secrets** using the same names shown in `.env.example`. The app now reads these values from `st.secrets` and maps them into the runtime before checking the resource status. At least `FRED_API_KEY`, `TWELVE_DATA_API_KEY`, and one provider key plus its matching `MODEL_*` value are required before the Run button is enabled. Do not commit `.env` or real keys to GitHub.
+
 ## Free Claude Code (FCC)
 
 FCC is an optional OpenAI-compatible LLM proxy; it is not bundled into this repository or installed as a Python dependency. The upstream project currently requires Python 3.14.10, while this project runs on Python 3.11, so install and run FCC separately using its [official Quick Start](https://github.com/Alishahryar1/free-claude-code#quick-start). FCC is licensed separately under AGPL-3.0-only.

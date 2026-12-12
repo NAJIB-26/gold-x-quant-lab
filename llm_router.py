@@ -44,7 +44,7 @@ RETRYABLE_STATUS = {402, 408, 409, 425, 429, 500, 502, 503, 504}
 
 
 def _configured_providers() -> list[Provider]:
-    order = os.getenv("LLM_PROVIDER_ORDER", "gemini,groq,openrouter,cerebras,fcc,ollama")
+    order = os.getenv("LLM_PROVIDER_ORDER", "openrouter,gemini,cerebras,fcc,ollama")
     selected: list[Provider] = []
     for raw_name in order.split(","):
         name = raw_name.strip().lower()
