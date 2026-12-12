@@ -51,7 +51,10 @@ with left:
 with right:
     st.subheader("LLM status")
     if providers:
-        st.success("Configured providers: " + " → ".join(providers))
+        st.info(
+            "Configured providers (credentials not yet validated): "
+            + " → ".join(providers)
+        )
     else:
         st.error("No LLM provider with a key and model is configured")
 
@@ -86,6 +89,13 @@ if st.button("Run sequential quant crew", type="primary", disabled=not can_run):
             st.code(str(result), language="text")
         except Exception as exc:
             st.error("The crew stopped safely before producing a final report.")
+            message = str(exc)
+            if "401" in message or "invalid_api_key" in message.lower():
+                st.error(
+                    "The configured LLM API key was rejected (HTTP 401). "
+                    "Replace the provider key in Streamlit App settings → Secrets, "
+                    "or configure another valid provider and matching MODEL_* value."
+                )
             st.exception(exc)
 
 st.caption("Research and paper-trading only. This app never places live orders.")
