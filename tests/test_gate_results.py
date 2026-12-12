@@ -55,6 +55,18 @@ class GateResultsTests(unittest.TestCase):
         result = parse_gate_output(raw, expected_gate="DATA_GATE", run_id="unit-json")
         self.assertEqual(result.status, "PASS")
 
+    def test_singleton_evidence_object_is_normalized(self):
+        raw = (
+            '{"gate":"TRADING_GATE","status":"PASS",'
+            '"generated_at_utc":"2026-01-01T00:00:00Z","summary":"Costs checked.",'
+            '"metrics":{},"thresholds":{},'
+            '"evidence":{"cost_tool_result":"PASS: commission=5.00 bps"},'
+            '"blocking_reasons":[],"resource_requests":[]}'
+        )
+        result = parse_gate_output(raw, expected_gate="TRADING_GATE", run_id="unit-cost")
+        self.assertEqual(result.status, "PASS")
+        self.assertEqual(result.evidence[0].type, "tool_result")
+
     def test_cio_decision_is_deterministic(self):
         gates = {}
         for name in ("DATA_GATE", "AUDIT_GATE", "TRADING_GATE", "RISK_GATE", "STRESS_GATE"):

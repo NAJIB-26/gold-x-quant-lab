@@ -203,6 +203,24 @@ def parse_gate_output(
             if isinstance(decoded, dict):
                 decoded.setdefault("run_id", run_id)
                 decoded.setdefault("schema_version", SCHEMA_VERSION)
+                evidence = decoded.get("evidence")
+                if isinstance(evidence, dict):
+                    if isinstance(evidence.get("type"), str) and isinstance(evidence.get("description"), str):
+                        decoded["evidence"] = [evidence]
+                    else:
+                        decoded["evidence"] = [
+                            {
+                                "type": "tool_result" if "tool" in str(key).lower() else "metric",
+                                "description": f"{key}: {value}",
+                            }
+                            for key, value in evidence.items()
+                        ]
+                requests = decoded.get("resource_requests")
+                if isinstance(requests, list):
+                    decoded["resource_requests"] = [
+                        item if isinstance(item, dict) else {"resource": str(item), "reason": str(item)}
+                        for item in requests
+                    ]
                 errors = validate_gate_result(decoded, expected_gate=expected_gate)
                 if not errors:
                     payload = decoded

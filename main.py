@@ -125,7 +125,10 @@ def main() -> int:
     print(json.dumps(cio.to_dict(), ensure_ascii=False, indent=2))
     print(f"Run manifest: {manifest_path}")
     print(f"Human-readable report: {report_path}")
-    return 0 if cio.status == "GO_FOR_FURTHER_RESEARCH" else 2
+    # A completed run may legitimately produce NO_GO when a research gate
+    # rejects the evidence. The manifest/report carry that decision; reserve
+    # a non-zero exit code for failures before a reliable run is produced.
+    return 0
 
 
 if __name__ == "__main__":
