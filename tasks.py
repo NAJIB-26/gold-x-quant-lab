@@ -14,7 +14,9 @@ Never invent observations, metrics, credentials, or performance.
 
 
 def build_tasks(a: dict):
-    start_date = "2020-01-01"
+    # The stress gate explicitly tests the 2008 crisis when that period is
+    # available, so the shared fetch window must include it.
+    start_date = "2008-01-01"
     end_date = date.today().isoformat()
     t_econ = Task(
         description="""Propose 3-5 falsifiable macroeconomic hypotheses for XAU/USD using rates,
