@@ -24,13 +24,16 @@ jobs:
       CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
       FCC_API_KEY: ${{ secrets.FCC_API_KEY }}
 
-      # Gemini AI Studio is preferred when configured; repository variables may override it.
-      LLM_PROVIDER_ORDER: ${{ vars.LLM_PROVIDER_ORDER || 'gemini,openrouter' }}
+      # Use a pinned OpenRouter free model for reproducible tool-call tests.
+      # Gemini remains opt-in until its native thought-signature adapter is ready.
+      LLM_PROVIDER_ORDER: ${{ vars.LLM_PROVIDER_ORDER || 'openrouter' }}
       MODEL_GEMINI: ${{ vars.MODEL_GEMINI }}
       MODEL_GROQ: ${{ vars.MODEL_GROQ }}
       LLM_MAX_INPUT_CHARS: ${{ vars.LLM_MAX_INPUT_CHARS || '24000' }}
       LLM_MAX_OUTPUT_TOKENS: ${{ vars.LLM_MAX_OUTPUT_TOKENS || '1024' }}
-      MODEL_OPENROUTER: ${{ vars.MODEL_OPENROUTER || 'openrouter/free' }}
+      LLM_MAX_TOOL_ROUNDS: ${{ vars.LLM_MAX_TOOL_ROUNDS || '4' }}
+      LLM_SMOKE_TEST_FILE: artifacts/llm_smoke_test.json
+      MODEL_OPENROUTER: ${{ vars.MODEL_OPENROUTER || 'meta/muse-ember-1.1:free' }}
       MODEL_CEREBRAS: ${{ vars.MODEL_CEREBRAS }}
       MODEL_FCC: ${{ vars.MODEL_FCC }}
       FCC_BASE_URL: ${{ vars.FCC_BASE_URL || 'http://127.0.0.1:8082/v1' }}
@@ -63,7 +66,7 @@ jobs:
                   with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
                       fh.write(f"{name}={value}\n")
 
-          if not os.getenv("MODEL_GEMINI") and os.getenv("GEMINI_API_KEY"):
+          if "gemini" in os.getenv("LLM_PROVIDER_ORDER", "").lower() and not os.getenv("MODEL_GEMINI") and os.getenv("GEMINI_API_KEY"):
               try:
                   request = urllib.request.Request(
                       "https://generativelanguage.googleapis.com/v1beta/models",
@@ -110,6 +113,11 @@ jobs:
                   print(f"Groq model discovery skipped: HTTP {exc.code}; check GROQ_API_KEY")
 
           PY
+
+      - name: Run LLM tool-calling smoke test
+        run: |
+          mkdir -p artifacts
+          python scripts/llm_smoke_test.py --output artifacts/llm_smoke_test.json
 
       - name: Run resource check and quant crew
         run: |

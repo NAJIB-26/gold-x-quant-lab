@@ -131,16 +131,16 @@ printf '%s' "$GEMINI_API_KEY" | gh secret set GEMINI_API_KEY --repo "$REPO"
 unset GEMINI_API_KEY
 ```
 
-## 6. إضافة اسم نموذج Gemini عبر OpenRouter كمتغير مستودع
+## 6. إضافة نموذج OpenRouter ثابت كمتغير مستودع
 
-اختر اسم نموذج Gemini متاحاً في كتالوج OpenRouter. لا تضع اسم النموذج عشوائياً. مثال شائع، بعد التحقق من توفره:
+اختر نموذج OpenRouter مجانيًا محددًا يدعم `tools` و`tool_choice`. لا تستخدم `openrouter/free` لاختبار الاستقرار لأنه يختار نموذجًا متغيرًا. المثال الموصى به بعد التحقق من توفره:
 
 ```bash
-read -rp 'أدخل اسم نموذج Gemini عبر OpenRouter: ' MODEL_OPENROUTER
+read -rp 'أدخل اسم نموذج OpenRouter ثابت (مثال meta/muse-ember-1.1:free): ' MODEL_OPENROUTER
 gh variable set MODEL_OPENROUTER --repo "$REPO" --body "$MODEL_OPENROUTER"
 unset MODEL_OPENROUTER
 
-gh variable set LLM_PROVIDER_ORDER --repo "$REPO" --body 'openrouter,gemini'
+gh variable set LLM_PROVIDER_ORDER --repo "$REPO" --body 'openrouter'
 ```
 
 راجع الإعدادات دون إظهار قيم الأسرار:

@@ -93,6 +93,21 @@ def _raw_task_outputs(result: object) -> list[str]:
     return [str(getattr(item, "raw", item)) for item in outputs]
 
 
+def _smoke_test_blocking_reason() -> str | None:
+    """Return a fail-closed reason when the pre-Crew LLM smoke test did not pass."""
+    smoke_path = Path(os.getenv("LLM_SMOKE_TEST_FILE", "artifacts/llm_smoke_test.json"))
+    if not smoke_path.exists():
+        return None
+    try:
+        payload = json.loads(smoke_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return f"LLM smoke-test artifact is unreadable: {type(exc).__name__}"
+    if payload.get("status") != "PASS":
+        reason = str(payload.get("reason", "unknown smoke-test failure"))
+        return f"LLM smoke test did not pass: {reason}"
+    return None
+
+
 def _write_final_report(
     run_id: str,
     cio: GateResult,
@@ -162,6 +177,14 @@ def main() -> int:
     if missing_data or not providers:
         missing = ", ".join(missing_data) if missing_data else "an LLM provider key and model"
         return _save_blocked_run(run_id, f"Missing required resource(s): {missing}", resource=missing)
+
+    smoke_reason = _smoke_test_blocking_reason()
+    if smoke_reason:
+        return _save_blocked_run(
+            run_id,
+            smoke_reason,
+            resource="a passing LLM tool-calling smoke test",
+        )
 
     print("LLM provider order: " + " -> ".join(providers))
     gate_dir, manifest_path = _artifact_paths(run_id)

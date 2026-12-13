@@ -1,10 +1,12 @@
-"""Failover LLM for CrewAI using OpenAI-compatible providers.
+"""Failover LLM for CrewAI using isolated OpenAI-compatible provider sessions.
 
-Provider order is configured with LLM_PROVIDER_ORDER. The router advances only on
-quota/rate-limit/transient failures and never fabricates a response.
+Provider fallback is allowed only before a provider-specific tool conversation
+starts. A tool-call conversation stays with the provider that created it; its
+provider-specific assistant message must never be replayed to another provider.
 """
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Union
@@ -12,7 +14,8 @@ from typing import Any, Dict, List, Optional, Union
 import requests
 from crewai import BaseLLM
 
-DEFAULT_OPENROUTER_MODEL = "openrouter/free"
+DEFAULT_OPENROUTER_MODEL = "meta/muse-ember-1.1:free"
+DEFAULT_MAX_TOOL_ROUNDS = 4
 
 
 @dataclass(frozen=True)
@@ -28,12 +31,14 @@ class Provider:
 
 
 PROVIDERS = {
+    # Gemini 3.x requires provider-native thought-signature round-tripping.
+    # Keep native tools disabled until a dedicated Gemini adapter is used.
     "gemini": Provider(
         "gemini",
         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         "GEMINI_API_KEY",
         "MODEL_GEMINI",
-        supports_tools=True,
+        supports_tools=False,
     ),
     "groq": Provider("groq", "https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY", "MODEL_GROQ"),
     "openrouter": Provider(
@@ -56,7 +61,12 @@ PROVIDERS = {
     "ollama": Provider("ollama", "http://127.0.0.1:11434/v1/chat/completions", "OLLAMA_API_KEY", "MODEL_OLLAMA", local=True),
 }
 
-RETRYABLE_STATUS = {402, 408, 409, 425, 429, 500, 502, 503, 504}
+RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
+
+
+class ProviderFailure(RuntimeError):
+    """A provider-specific failure safe to hand off to the next provider."""
+
 
 
 def _configured_providers() -> list[Provider]:
@@ -77,8 +87,10 @@ def _configured_providers() -> list[Provider]:
     return selected
 
 
+
 def configured_provider_names() -> list[str]:
     return [p.name for p in _configured_providers()]
+
 
 
 def _provider_endpoint(provider: Provider) -> str:
@@ -88,12 +100,9 @@ def _provider_endpoint(provider: Provider) -> str:
     return provider.endpoint
 
 
+
 def _normalize_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Keep only OpenAI-compatible message fields before provider submission."""
-    # Gemini 3+ returns the opaque thought signature inside provider-specific
-    # metadata (usually tool_calls[].extra_content.google). Keep that metadata
-    # when replaying the assistant tool-call message; dropping it causes a 400
-    # INVALID_ARGUMENT on the next Gemini turn.
+    """Keep OpenAI messages and provider metadata needed for same-provider replay."""
     allowed = {
         "role",
         "content",
@@ -127,12 +136,25 @@ def _normalize_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return normalized
 
 
+
+def _response_detail(response: requests.Response) -> str:
+    try:
+        payload = response.json()
+        detail = payload.get("error", payload)
+        text = json.dumps(detail, ensure_ascii=False)
+    except ValueError:
+        text = response.text
+    return text[:800].replace("\n", " ")
+
+
 class FallbackLLM(BaseLLM):
     def __init__(self, temperature: float = 0.0, timeout: int = 90):
         super().__init__(model="multi-provider-fallback", temperature=temperature)
         self.timeout = timeout
         self.providers = _configured_providers()
         self.last_provider: str | None = None
+        self.last_model: str | None = None
+        self.last_response_id: str | None = None
         self.last_errors: list[str] = []
 
     def call(
@@ -145,7 +167,7 @@ class FallbackLLM(BaseLLM):
     ) -> Union[str, List[Dict[str, Any]]]:
         if isinstance(messages, str):
             messages = [{"role": "user", "content": messages}]
-        messages = _normalize_messages(messages)
+        original_messages = _normalize_messages(messages)
         if not self.providers:
             raise RuntimeError(
                 "RESOURCE_REQUEST: configure at least one LLM provider key and model "
@@ -153,12 +175,45 @@ class FallbackLLM(BaseLLM):
             )
 
         self.last_errors = []
+        # Each provider receives only the original pre-tool conversation. A
+        # provider-specific assistant/tool history never crosses this boundary.
         for provider in self.providers:
+            try:
+                return self._call_provider_session(
+                    provider,
+                    original_messages,
+                    tools,
+                    available_functions,
+                )
+            except ProviderFailure as exc:
+                self.last_errors.append(str(exc))
+                continue
+
+        raise RuntimeError(
+            "All configured LLM providers failed or exhausted their quotas. "
+            + " | ".join(self.last_errors)
+        )
+
+    def _call_provider_session(
+        self,
+        provider: Provider,
+        messages: list[dict[str, Any]],
+        tools: Optional[List[dict]],
+        available_functions: Optional[Dict[str, Any]],
+    ) -> Union[str, List[Dict[str, Any]]]:
+        if provider.name == "gemini" and tools:
+            raise ProviderFailure(
+                "gemini: native tool calling disabled until thought_signature adapter is validated"
+            )
+
+        session_messages = list(messages)
+        max_rounds = max(1, int(os.getenv("LLM_MAX_TOOL_ROUNDS", str(DEFAULT_MAX_TOOL_ROUNDS))))
+        for round_number in range(max_rounds):
             model = os.getenv(provider.model_env) or provider.default_model
             api_key = os.getenv(provider.key_env, "local") if provider.key_env else "local"
             payload: dict[str, Any] = {
                 "model": model,
-                "messages": messages,
+                "messages": session_messages,
                 "temperature": self.temperature,
                 "max_tokens": int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "1024")),
             }
@@ -174,63 +229,63 @@ class FallbackLLM(BaseLLM):
                     json=payload,
                     timeout=self.timeout,
                 )
-                if response.status_code in RETRYABLE_STATUS:
-                    self.last_errors.append(f"{provider.name}:{response.status_code}")
-                    continue
-                if response.status_code >= 400:
-                    detail = response.text[:500].replace("\n", " ")
-                    self.last_errors.append(f"{provider.name}:{response.status_code}:{detail}")
-                    continue
+            except requests.RequestException as exc:
+                raise ProviderFailure(f"{provider.name}:RequestException:{exc}") from exc
+
+            if response.status_code >= 400:
+                category = "retryable" if response.status_code in RETRYABLE_STATUS else "non_retryable"
+                raise ProviderFailure(
+                    f"{provider.name}:{response.status_code}:{category}:{_response_detail(response)}"
+                )
+
+            try:
                 body = response.json()
-                message = body["choices"][0]["message"]
-                if message.get("tool_calls") and available_functions:
-                    return self._handle_function_calls(
-                        messages, tools, available_functions, message, provider
-                    )
-                if message.get("tool_calls"):
-                    self.last_provider = provider.name
-                    return message["tool_calls"]
-                content = message.get("content")
-                if isinstance(content, list):
-                    content = "".join(
-                        part.get("text", "") for part in content if isinstance(part, dict)
-                    )
-                if not content:
-                    raise ValueError("provider returned empty content")
-                self.last_provider = provider.name
-                return content
-            except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
-                self.last_errors.append(f"{provider.name}:{type(exc).__name__}:{exc}")
+                choices = body.get("choices") or []
+                message = choices[0]["message"]
+            except (ValueError, KeyError, IndexError, TypeError) as exc:
+                raise ProviderFailure(f"{provider.name}:invalid_response:{type(exc).__name__}:{exc}") from exc
+
+            self.last_provider = provider.name
+            self.last_model = body.get("model") or model
+            self.last_response_id = body.get("id")
+            tool_calls = message.get("tool_calls") or []
+            if tool_calls and available_functions:
+                session_messages.append(message)
+                for tool_call in tool_calls:
+                    try:
+                        function = tool_call["function"]
+                        name = function["name"]
+                        if name not in available_functions:
+                            raise ValueError(f"unknown tool {name}")
+                        args = json.loads(function.get("arguments") or "{}")
+                        result = available_functions[name](**args)
+                        session_messages.append({
+                            "role": "tool",
+                            "tool_call_id": tool_call["id"],
+                            "name": name,
+                            "content": str(result),
+                        })
+                    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+                        raise ProviderFailure(f"{provider.name}:invalid_tool_call:{exc}") from exc
                 continue
+            if tool_calls:
+                return tool_calls
 
-        raise RuntimeError(
-            "All configured LLM providers failed or exhausted their quotas. "
-            + " | ".join(self.last_errors)
-        )
+            content = message.get("content")
+            if isinstance(content, list):
+                content = "".join(
+                    part.get("text", "") for part in content if isinstance(part, dict)
+                )
+            if not isinstance(content, str) or not content.strip():
+                raise ProviderFailure(
+                    f"{provider.name}:EMPTY_PROVIDER_RESPONSE:model={self.last_model}:"
+                    f"finish_reason={(choices[0] or {}).get('finish_reason')}"
+                )
+            return content
 
-    def _handle_function_calls(self, messages, tools, available_functions, message, provider):
-        messages = list(messages)
-        messages.append(message)
-        for tool_call in message.get("tool_calls", []):
-            name = tool_call["function"]["name"]
-            if name not in available_functions:
-                raise RuntimeError(f"Unknown tool requested by {provider.name}: {name}")
-            import json
-            args = json.loads(tool_call["function"].get("arguments", "{}"))
-            result = available_functions[name](**args)
-            messages.append({
-                "role": "tool",
-                "tool_call_id": tool_call["id"],
-                "name": name,
-                "content": str(result),
-            })
-        return self.call(messages, tools, None, available_functions)
+        raise ProviderFailure(f"{provider.name}:TOOL_ROUND_LIMIT_EXCEEDED:{max_rounds}")
 
     def supports_function_calling(self) -> bool:
-        # Gemini AI Studio and OpenRouter expose the OpenAI-compatible native
-        # tool-call protocol. CrewAI's text-tool fallback lets models claim that
-        # data tools were used even when no tool call occurred, so use native
-        # calls whenever the first configured provider advertises tool support.
         return bool(self.providers) and self.providers[0].supports_tools
 
     def supports_stop_words(self) -> bool:
