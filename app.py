@@ -30,6 +30,16 @@ def load_streamlit_secrets() -> None:
             os.environ.setdefault(name, str(value))
 
 
+def latest_monitoring_report() -> dict | None:
+    reports = sorted(Path("artifacts/monitoring").glob("**/daily_report.json"), reverse=True)
+    if not reports:
+        return None
+    try:
+        return json.loads(reports[0].read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
 st.set_page_config(
     page_title="Gold X Quant Lab",
     page_icon="📊",
@@ -69,7 +79,7 @@ if "control_config" not in st.session_state:
     }.get(default_provider)
     st.session_state["control_config"] = ControlConfig(
         provider_order=default_provider,
-        model=os.getenv(default_model_env, "openrouter/free") if default_model_env else "openrouter/free",
+        model=os.getenv(default_model_env, "google/gemma-4-31b-it:free") if default_model_env else "google/gemma-4-31b-it:free",
     )
 
 left, right = st.columns(2)
@@ -138,8 +148,8 @@ if st.button("Run sequential quant crew", type="primary", disabled=not can_run):
             st.exception(exc)
 
 st.divider()
-trace_tab, signals_tab, collaboration_tab, controls_tab = st.tabs([
-    "Agent audit trail", "Experimental Signals", "Collaboration plan", "Model & Decision Controls"
+trace_tab, signals_tab, collaboration_tab, controls_tab, monitoring_tab = st.tabs([
+    "Agent audit trail", "Experimental Signals", "Collaboration plan", "Model & Decision Controls", "Monitoring & Daily Reporting"
 ])
 with trace_tab:
     st.subheader("Agent decisions and handoffs")
@@ -295,5 +305,40 @@ with controls_tab:
         "official_gate_override_allowed": False,
         "purpose": "experimental_advisory_only",
     })
+
+with monitoring_tab:
+    st.subheader("Monitoring & Daily Reporting")
+    st.warning(
+        "عرض تشغيلي قابل للتدقيق — paper-only. هذا التبويب لا يرسل أوامر، "
+        "ولا يغير CIO_GATE أو حدود المخاطر."
+    )
+    report = latest_monitoring_report()
+    if not report:
+        st.info("لا يوجد daily report محفوظ بعد. شغّل دورة monitoring عبر CLI أولًا.")
+    else:
+        executive = report.get("sections", {}).get("executive", {})
+        left, right, third = st.columns(3)
+        left.metric("Report status", report.get("status", "UNKNOWN"))
+        right.metric("Overall status", executive.get("overall_status", "UNKNOWN"))
+        third.metric("Open alerts", executive.get("open_alert_count", 0))
+        st.caption(
+            f"Report: {report.get('report_id')} | Snapshot: {report.get('snapshot_id')} | "
+            f"As of UTC: {report.get('as_of_utc')}"
+        )
+        st.markdown("**Data health**")
+        st.json(report.get("sections", {}).get("data_health", {}))
+        st.markdown("**Pipeline / paper execution / risk health**")
+        st.json({
+            "pipeline": report.get("sections", {}).get("pipeline_health", {}),
+            "paper_execution": report.get("sections", {}).get("paper_execution", {}),
+            "risk_and_capital": report.get("sections", {}).get("risk_and_capital", {}),
+        })
+        if report.get("open_alerts"):
+            st.markdown("**Open alerts**")
+            st.dataframe(report["open_alerts"], use_container_width=True)
+        st.markdown("**Audit manifest**")
+        st.json(report.get("audit", {}))
+        st.markdown("**Limitations**")
+        st.write(report.get("limitations") or ["None recorded."])
 
 st.caption("Research and paper-trading only. This app never places live orders.")
