@@ -23,6 +23,7 @@ from gate_results import (
 )
 from llm_router import configured_provider_names
 from runtime_config import load_runtime_secrets
+from scenario_evaluator import evaluate_scenario_file
 from storage import QuantLabArchive
 from tasks import build_tasks
 
@@ -81,6 +82,7 @@ def _write_final_report(
     cio: GateResult,
     manifest_path: Path,
     backtest_paths: dict[str, Path],
+    scenario_paths: dict[str, Path] | None = None,
 ) -> Path:
     report_path = Path("artifacts") / f"gold-x-quant-lab-report-{run_id}.txt"
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -90,6 +92,8 @@ def _write_final_report(
         + f"\n\nManifest: {manifest_path}\n"
         + "\nCrisis backtest reports:\n"
         + "\n".join(f"- {name}: {path}" for name, path in backtest_paths.items())
+        + "\n\nDeterministic scenario evaluation:\n"
+        + "\n".join(f"- {name}: {path}" for name, path in (scenario_paths or {}).items())
         + "\n",
         encoding="utf-8",
     )
@@ -165,6 +169,20 @@ def main() -> int:
         "artifacts/input_data/XAU_USD.csv",
         Path("artifacts") / run_id / "backtest",
     )
+    scenario_paths: dict[str, Path] = {}
+    scenario_file = os.getenv("SCENARIO_FILE", "").strip()
+    price_file = Path("artifacts/input_data/XAU_USD.csv")
+    if scenario_file and Path(scenario_file).exists() and price_file.exists():
+        scenario_json = Path("artifacts") / run_id / "scenarios" / "evaluation.json"
+        scenario_csv = Path("artifacts") / run_id / "scenarios" / "evaluation.csv"
+        try:
+            evaluate_scenario_file(
+                price_file, scenario_file, scenario_json, scenario_csv,
+                min_observations=int(os.getenv("SCENARIO_MIN_OBSERVATIONS", "30")),
+            )
+            scenario_paths = {"json": scenario_json, "csv": scenario_csv}
+        except (OSError, ValueError, TypeError) as exc:
+            print(f"Scenario evaluation BLOCKED: {type(exc).__name__}: {exc}")
 
     gates: dict[str, dict] = {}
     for gate, task_index in GATE_TASK_INDEX.items():
@@ -183,7 +201,9 @@ def main() -> int:
         for gate in (*REQUIRED_GATES, "CIO_GATE")
     }
     save_run_manifest(run_id, gate_paths, cio, manifest_path)
-    report_path = _write_final_report(run_id, cio, manifest_path, backtest_paths)
+    report_path = _write_final_report(
+        run_id, cio, manifest_path, backtest_paths, scenario_paths=scenario_paths
+    )
     archive.save_run(run_id, {
         "hypothesis": hypothesis,
         "decision": cio.status,
@@ -194,6 +214,7 @@ def main() -> int:
         "manifest_path": str(manifest_path),
         "report_path": str(report_path),
         "crisis_backtest_paths": {name: str(path) for name, path in backtest_paths.items()},
+        "scenario_evaluation_paths": {name: str(path) for name, path in scenario_paths.items()},
     })
 
     print("\n=== FINAL CIO DECISION ===\n")

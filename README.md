@@ -71,5 +71,25 @@ treated as validated performance or a trading signal.
 `scenarios.py` provides validation for range-based research scenarios. A
 scenario must include a horizon, low/high bounds, rationale, and evidence. The
 `validated` flag is deliberately rejected by this layer; validated forecasts
-must come from a deterministic evaluator and an auditable backtest, not from an
+must come from a deterministic evaluator and an auditable backtest, not an
 LLM narrative.
+
+### Deterministic scenario evaluator
+
+Run the evaluator directly with real XAU/USD history and a JSON scenario file:
+
+```bash
+python scripts/evaluate_scenarios.py \
+  --prices artifacts/input_data/XAU_USD.csv \
+  --scenarios scenarios.json \
+  --output-json artifacts/scenario_evaluation.json \
+  --output-csv artifacts/scenario_evaluation.csv
+```
+
+The evaluator maps `daily`, `monthly`, `3m`, `6m`, and `12m` to 1, 21, 63,
+126, and 252 observations. It reports historical observation count, the
+percentage of historical forward returns inside the proposed range, p05/p50/p95
+forward returns, implied returns, and—when `as_of` is old enough—the realized
+outcome. Set `SCENARIO_FILE` in a full run to save the same JSON/CSV under that
+run's artifacts. These are calibration reports, not trading signals or an
+approval of the scenario.
