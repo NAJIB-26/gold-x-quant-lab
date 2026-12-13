@@ -69,7 +69,7 @@ if "control_config" not in st.session_state:
     }.get(default_provider)
     st.session_state["control_config"] = ControlConfig(
         provider_order=default_provider,
-        model=os.getenv(default_model_env, "deepseek/deepseek-chat") if default_model_env else "deepseek/deepseek-chat",
+        model=os.getenv(default_model_env, "openrouter/free") if default_model_env else "openrouter/free",
     )
 
 left, right = st.columns(2)

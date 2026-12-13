@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Union
 import requests
 from crewai import BaseLLM
 
-DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-chat"
+DEFAULT_OPENROUTER_MODEL = "openrouter/free"
 
 
 @dataclass(frozen=True)

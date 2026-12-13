@@ -16,7 +16,7 @@ from typing import Any
 @dataclass(frozen=True)
 class ControlConfig:
     provider_order: str = "openrouter"
-    model: str = "deepseek/deepseek-chat"
+    model: str = "openrouter/free"
     risk_weight: float = 0.5
     cio_weight: float = 0.5
     config_version: str = "controls_v1"

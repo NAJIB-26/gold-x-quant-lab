@@ -30,7 +30,7 @@ jobs:
       MODEL_GROQ: ${{ vars.MODEL_GROQ }}
       LLM_MAX_INPUT_CHARS: ${{ vars.LLM_MAX_INPUT_CHARS || '24000' }}
       LLM_MAX_OUTPUT_TOKENS: ${{ vars.LLM_MAX_OUTPUT_TOKENS || '1024' }}
-      MODEL_OPENROUTER: ${{ vars.MODEL_OPENROUTER || 'deepseek/deepseek-chat' }}
+      MODEL_OPENROUTER: ${{ vars.MODEL_OPENROUTER || 'openrouter/free' }}
       MODEL_CEREBRAS: ${{ vars.MODEL_CEREBRAS }}
       MODEL_FCC: ${{ vars.MODEL_FCC }}
       FCC_BASE_URL: ${{ vars.FCC_BASE_URL || 'http://127.0.0.1:8082/v1' }}
