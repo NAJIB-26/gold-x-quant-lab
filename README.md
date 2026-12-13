@@ -137,3 +137,31 @@ binary metrics include 95% Wilson intervals and a sample-reliability state. Thes
 outputs are experimental calibration evidence, not guarantees or live trading
 signals. Paper decision policies will remain a separate layer from forecast
 measurement.
+
+
+## Paper decision and execution layer (experimental)
+
+Paper trading is intentionally separate from forecast measurement. The policy in
+`decision_policy.py` maps a registered bullish scenario to `BUY`, a bearish
+scenario to `SELL`, and a base scenario to `HOLD`, subject to a configurable
+minimum expected return. `paper_execution.py` uses the next observed close as
+the fill, applies configurable fees and slippage, and exits at a close-only take
+profit, stop loss, or horizon end.
+
+Run the deterministic walk-forward paper simulation with:
+
+```bash
+python scripts/run_walk_forward.py \
+  --prices artifacts/input_data/XAU_USD.csv \
+  --registry artifacts/scenarios/registry.jsonl \
+  --output-json artifacts/paper/walk_forward.json \
+  --fee-rate 0.0005 \
+  --slippage-rate 0.0005
+```
+
+The simulator never submits live orders. It records the policy and execution
+versions, decision date, next-close entry, exit reason, gross return, fees,
+slippage, and net return. Current version `paper_close_only_v1` is deliberately
+conservative and does not infer intraday order sequencing from daily OHLC data.
+Results are experimental paper evidence, not a recommendation or a live trading
+approval.
