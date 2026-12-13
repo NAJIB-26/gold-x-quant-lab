@@ -48,6 +48,26 @@ npm start
 
 مهارة OpenRouter `create-agent-tui` اختيارية للتشخيص وتجارب tool calling، وليست dependency للموقع أو مسار CI. المسار الأساسي يظل Python/CrewAI مع fallback والبوابات الحتمية.
 
+### Streamlit health monitoring
+
+أضيف مراقب مستقل في `scripts/streamlit_health_monitor.py` يفحص `/_stcore/health` وجذر التطبيق، ويسجل JSONL للحالات، ويرسل Webhook عند انتقال الحالة بين `UP` و`DOWN` أو عند التعافي. المراقب لا يتصل بـCrewAI ولا بالتداول ولا يغير أي بوابة.
+
+يوجد workflow باسم `.github/workflows/streamlit-health.yml` يعمل كل خمس دقائق. لتفعيله في GitHub أضف:
+
+- Repository Variable باسم `STREAMLIT_HEALTHCHECK_URL` يساوي رابط Streamlit المنشور.
+- Repository Secret باسم `STREAMLIT_ALERT_WEBHOOK_URL` يساوي Webhook موثوقًا لقناة التنبيه.
+
+إذا لم يتم ضبط الرابط، يتوقف workflow بأمان ويعلن أن المراقبة غير مفعلة. لا تضع الرابط السري أو Webhook داخل الملفات. للتشغيل المحلي المستمر:
+
+```bash
+python scripts/streamlit_health_monitor.py \
+  --url http://127.0.0.1:8501 \
+  --interval-seconds 30 \
+  --webhook-url "$STREAMLIT_ALERT_WEBHOOK_URL"
+```
+
+حالة الفحص الصحية لا تعني نجاحًا تحليليًا؛ `BLOCKED` بسبب نقص البيانات يبقى حالة صحيحة، بينما التنبيه هنا مخصص لتعطل خادم أو واجهة Streamlit.
+
 `llm_router.py` supports ordered provider failover with isolated sessions. A provider-specific assistant/tool history is never replayed to another provider. OpenRouter is the default native-tool path; Gemini native tools are deliberately disabled until thought-signature handling is validated. The workflow runs `scripts/llm_smoke_test.py` before CrewAI and records a failed smoke test as `RESOURCE_REQUEST` instead of starting agents. The router enforces `LLM_MAX_TOOL_ROUNDS`, rejects empty provider responses, records the resolved model, and classifies provider HTTP errors without fabricating data.
 
 ## تشغيل الوكلاء على GitHub فقط

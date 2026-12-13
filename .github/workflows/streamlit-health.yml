@@ -1,0 +1,76 @@
+name: Streamlit Health Monitor
+
+on:
+  workflow_dispatch:
+  schedule:
+    # GitHub Actions' minimum practical scheduled cadence.
+    - cron: "*/5 * * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  health-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      STREAMLIT_HEALTHCHECK_URL: ${{ vars.STREAMLIT_HEALTHCHECK_URL }}
+      STREAMLIT_ALERT_WEBHOOK_URL: ${{ secrets.STREAMLIT_ALERT_WEBHOOK_URL }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Skip when the deployment URL is not configured
+        if: env.STREAMLIT_HEALTHCHECK_URL == ''
+        run: echo "STREAMLIT_HEALTHCHECK_URL is not configured; health monitoring is disabled."
+
+      - name: Restore previous health state
+        if: env.STREAMLIT_HEALTHCHECK_URL != ''
+        run: |
+          mkdir -p artifacts/streamlit_health
+          PREVIOUS_RUN_ID=$(gh run list --workflow streamlit-health.yml --status completed --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$PREVIOUS_RUN_ID" ]; then
+            mkdir -p /tmp/previous-streamlit-health
+            gh run download "$PREVIOUS_RUN_ID" \
+              --name "streamlit-health-$PREVIOUS_RUN_ID" \
+              --dir /tmp/previous-streamlit-health || true
+            PREVIOUS_STATE=$(find /tmp/previous-streamlit-health -name state.json -type f -print -quit || true)
+            if [ -n "$PREVIOUS_STATE" ]; then
+              cp "$PREVIOUS_STATE" artifacts/streamlit_health/state.json
+            fi
+          fi
+
+      - name: Probe Streamlit health and application root
+        if: env.STREAMLIT_HEALTHCHECK_URL != ''
+        run: |
+          mkdir -p artifacts/streamlit_health
+          python scripts/streamlit_health_monitor.py \
+            --url "$STREAMLIT_HEALTHCHECK_URL" \
+            --webhook-url "$STREAMLIT_ALERT_WEBHOOK_URL" \
+            --state-file artifacts/streamlit_health/state.json \
+            --log-file artifacts/streamlit_health/events.jsonl
+
+      - name: Publish health summary
+        if: always()
+        run: |
+          {
+            echo "## Streamlit Health Monitor"
+            echo "- URL configured: \\`${STREAMLIT_HEALTHCHECK_URL:+yes}${STREAMLIT_HEALTHCHECK_URL:-no}\\`"
+            echo "- Webhook configured: \\`${STREAMLIT_ALERT_WEBHOOK_URL:+yes}${STREAMLIT_ALERT_WEBHOOK_URL:-no}\\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload health evidence
+        if: always() && env.STREAMLIT_HEALTHCHECK_URL != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: streamlit-health-${{ github.run_id }}
+          path: artifacts/streamlit_health/
+          if-no-files-found: warn
+          retention-days: 14
