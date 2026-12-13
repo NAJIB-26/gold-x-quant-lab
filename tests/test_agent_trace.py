@@ -15,6 +15,7 @@ class AgentTraceTests(unittest.TestCase):
             self.assertIn(field, first)
         self.assertEqual(first["decision"], "BLOCKED")
         self.assertEqual(first["data_gaps"][0]["resource"], "FRED_API_KEY")
+        self.assertEqual(first["signal_extraction"]["status"], "no_signal")
         self.assertNotIn("chain_of_thought", trace)
 
     def test_unstructured_output_is_blocked_and_handed_off(self):

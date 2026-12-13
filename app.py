@@ -184,6 +184,12 @@ with signals_tab:
         "ولا يعرض السلسلة الداخلية السرية للنموذج."
     )
     trace_agents = (trace or {}).get("agents", [])
+    extraction_counts = {status: sum(1 for item in trace_agents if (item.get("signal_extraction") or {}).get("status") == status) for status in ("success", "partial", "rejected", "no_signal")}
+    st.caption(
+        "استخراج الإشارات: "
+        f"صالحة {extraction_counts['success']} | جزئية {extraction_counts['partial']} | "
+        f"مرفوضة {extraction_counts['rejected']} | بلا إشارة {extraction_counts['no_signal']}"
+    )
     if not trace_agents:
         st.info("لا يوجد أثر وكلاء محفوظ بعد. شغّل الوكلاء أولًا.")
     else:
@@ -212,6 +218,8 @@ with signals_tab:
                 if agent_item.get("experimental_signal"):
                     st.markdown("**الإشارة البحثية المرتبطة**")
                     st.json(agent_item["experimental_signal"])
+                st.markdown("**حالة استخراج الإشارة**")
+                st.json(agent_item.get("signal_extraction") or {"status": "not_recorded"})
 
     st.divider()
     st.subheader("Structured Experimental Signals")

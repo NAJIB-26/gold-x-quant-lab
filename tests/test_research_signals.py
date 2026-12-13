@@ -1,6 +1,6 @@
 import unittest
 
-from research_signals import ResearchSignal, signal_from_payload
+from research_signals import ResearchSignal, extract_signal_from_payload, signal_from_payload
 
 
 class ResearchSignalTests(unittest.TestCase):
@@ -42,6 +42,45 @@ class ResearchSignalTests(unittest.TestCase):
         self.assertIsNotNone(signal)
         self.assertEqual(signal.action, "SELL")
         self.assertEqual(signal.validate(), [])
+
+    def test_fallback_signal_is_accepted_and_marked(self):
+        payload = {
+            "signal": {
+                "action": "BUY", "horizon": "daily", "anchor_date": "2026-01-01",
+                "anchor_price": 100.0, "expected_range": {"low": 101.0, "high": 110.0},
+                "agent_confidence": 0.6, "rationale_summary": "fallback test",
+                "failure_condition": "close below 99", "evidence": [], "data_gaps": [],
+            }
+        }
+        result = extract_signal_from_payload(payload, run_id="r", agent="Professional Trader", created_at_utc="2026-01-01T00:00:00+00:00")
+        self.assertEqual(result.status, "success")
+        self.assertEqual(result.mode, "fallback")
+        self.assertEqual(result.source_path, "signal")
+        self.assertTrue(result.paper_execution_allowed)
+
+    def test_partial_candidate_is_diagnostic_only(self):
+        payload = {"action": "BUY", "expected_range": {"low": 101.0, "high": 110.0}}
+        result = extract_signal_from_payload(payload, run_id="r", agent="Quant Researcher", created_at_utc="2026-01-01T00:00:00+00:00")
+        self.assertEqual(result.status, "partial")
+        self.assertFalse(result.paper_execution_allowed)
+        self.assertIn("anchor_price", result.missing_required_fields)
+        self.assertIsNone(signal_from_payload(payload, run_id="r", agent="Quant Researcher", created_at_utc="2026-01-01T00:00:00+00:00"))
+
+    def test_no_action_without_price_range_is_not_a_signal(self):
+        result = extract_signal_from_payload(
+            {"action": "NO_ACTION", "summary": "No supported view"},
+            run_id="r", agent="CIO", created_at_utc="2026-01-01T00:00:00+00:00",
+        )
+        self.assertEqual(result.status, "partial")
+        self.assertFalse(result.paper_execution_allowed)
+
+    def test_no_signal_is_distinguished_from_partial(self):
+        result = extract_signal_from_payload(
+            {"status": "PASS", "metrics": {}},
+            run_id="r", agent="Risk Manager", created_at_utc="2026-01-01T00:00:00+00:00",
+        )
+        self.assertEqual(result.status, "no_signal")
+        self.assertEqual(result.mode, "none")
 
 
 if __name__ == "__main__":

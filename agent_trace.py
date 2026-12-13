@@ -5,7 +5,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-from research_signals import signal_from_payload
+from research_signals import extract_signal_from_payload
 
 AGENT_ORDER = (
     "Economist", "Data Engineer", "Quant Researcher", "Code Auditor",
@@ -61,12 +61,13 @@ def _record(agent: str, raw: str, index: int) -> dict[str, Any]:
         certainty = "high" if status == "PASS" and evidence_items else "blocked" if status in {"BLOCKED", "FAIL", "NO_GO"} else "review"
         metrics = payload.get("metrics", {})
         tools = _tools(payload, raw)
-        signal = signal_from_payload(
+        extraction = extract_signal_from_payload(
             payload,
             run_id=str(payload.get("run_id", "unknown")),
             agent=agent,
             created_at_utc=str(payload.get("generated_at_utc", "1970-01-01T00:00:00+00:00")),
         )
+        signal = extraction.signal
     else:
         clean = " ".join(raw.split())
         summary = clean[:700] if clean else "No output was returned."
@@ -75,6 +76,7 @@ def _record(agent: str, raw: str, index: int) -> dict[str, Any]:
         evidence_items, missing, blockers, metrics = [], [], ["Output did not contain a valid structured object."], {}
         tools = _tools(None, raw)
         signal = None
+        extraction = extract_signal_from_payload({}, run_id="unknown", agent=agent, created_at_utc="1970-01-01T00:00:00+00:00")
     return {
         "agent": agent,
         "stage": index + 1,
@@ -89,6 +91,7 @@ def _record(agent: str, raw: str, index: int) -> dict[str, Any]:
         "handoff_to": NEXT_AGENT[agent],
         "next_step": f"Pass validated summary and unresolved requests to {NEXT_AGENT[agent]}." if NEXT_AGENT[agent] != "Final deterministic orchestrator" else "Compute the final decision from validated gate files.",
         "experimental_signal": signal.to_dict() if signal and not signal.validate() else None,
+        "signal_extraction": extraction.to_dict(),
     }
 
 

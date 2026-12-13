@@ -18,6 +18,24 @@ stage is blocked. Do not expose private chain-of-thought; provide concise conclu
 and evidence-backed reasons only.
 """
 
+SIGNAL_CONTRACT = """
+If you form a trading view, include exactly one complete optional
+metrics.experimental_signal object with this contract:
+{"action":"BUY|SELL|HOLD|REDUCE|NO_ACTION","horizon":"...",
+"anchor_date":"YYYY-MM-DD","anchor_price":0.0,
+"expected_range":{"low":0.0,"high":0.0},"entry_price":0.0,
+"take_profit":0.0,"stop_loss":0.0,"agent_confidence":0.0,
+"confidence_type":"subjective_uncalibrated",
+"rationale_summary":"short evidence-based reason",
+"failure_condition":"specific falsification condition","evidence":[],
+"data_gaps":[],"status":"PROPOSED","paper_only":true,
+"live_execution_allowed":false}
+Do not use zero, 'unspecified', or invented values for missing required fields.
+If a complete view cannot be supported, omit experimental_signal and explain the
+missing resources in the parent gate object. NO_ACTION without a complete price
+anchor and range is a decision note, not a paper-tradable signal.
+"""
+
 
 def build_tasks(a: dict, memory_context: list[dict] | None = None):
     memory_context = memory_context or []
@@ -63,7 +81,7 @@ data. If a call fails, add an exact resource_requests item and use BLOCKED or FA
         context=[t_econ],
     )
     t_quant = Task(
-        description="""Design and implement a research-only XGBoost experiment. Put preprocessing in a
+        description=f"""Design and implement a research-only XGBoost experiment. Put preprocessing in a
 Pipeline. Use sequential non-overlapping test blocks, purge at least the target horizon
 before each test block, and an explicit embargo after each test block. Report fold-level
 results, calibration, turnover, and limitations. Report executable performance metrics
@@ -75,12 +93,8 @@ with prose or fabricate XGBoost metrics. Do not treat a date range alone as a pe
 metric. Do not tune on the final holdout. Do not claim execution or metrics without
 executable evidence.
 
-If the evidence supports a trading view, include an optional `metrics.experimental_signal`
-object with action (BUY/SELL/HOLD/REDUCE/NO_ACTION), horizon, anchor_date, anchor_price,
-expected_range {low, high}, agent_confidence, confidence_type='subjective_uncalibrated',
-rationale_summary, evidence, failure_condition, data_gaps, status='PROPOSED',
-paper_only=true, and live_execution_allowed=false. This is a paper signal only and
-must never be presented as a final or live decision.""",
+{SIGNAL_CONTRACT}
+This is a paper signal only and must never be presented as a final or live decision.""",
         expected_output="Reproducible experiment code and results with explicit split indices and no fabricated metrics.",
         agent=a["quant"],
         context=[t_econ, t_data],
@@ -106,11 +120,9 @@ numeric values, state the result, and document a liquid XAU/USD assumption. If a
 failed or evidence is missing, return BLOCKED.
 
 {JSON_RULES}
-Set gate="TRADING_GATE" and include cost-tool evidence and thresholds. You may include
-`metrics.experimental_signal` with a paper-only BUY/SELL/HOLD/REDUCE/NO_ACTION proposal,
-entry_price, take_profit, stop_loss, horizon, expected_range, subjective_uncalibrated
-agent_confidence, rationale_summary, failure_condition, and data_gaps. Set paper_only=true
-and live_execution_allowed=false; never call it a final decision or live order.
+Set gate="TRADING_GATE" and include cost-tool evidence and thresholds.
+{SIGNAL_CONTRACT}
+Never call it a final decision or live order.
 """,
         expected_output="One valid TRADING_GATE JSON object.",
         agent=a["trader"],
