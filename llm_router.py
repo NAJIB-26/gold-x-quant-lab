@@ -90,7 +90,20 @@ def _provider_endpoint(provider: Provider) -> str:
 
 def _normalize_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Keep only OpenAI-compatible message fields before provider submission."""
-    allowed = {"role", "content", "name", "tool_calls", "tool_call_id"}
+    # Gemini 3+ returns the opaque thought signature inside provider-specific
+    # metadata (usually tool_calls[].extra_content.google). Keep that metadata
+    # when replaying the assistant tool-call message; dropping it causes a 400
+    # INVALID_ARGUMENT on the next Gemini turn.
+    allowed = {
+        "role",
+        "content",
+        "name",
+        "tool_calls",
+        "tool_call_id",
+        "extra_content",
+        "thought_signature",
+        "reasoning_details",
+    }
     normalized: list[dict[str, Any]] = []
     for message in messages:
         item = {key: value for key, value in message.items() if key in allowed}
