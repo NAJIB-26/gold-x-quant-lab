@@ -1,0 +1,80 @@
+name: Gold X Quant Lab Monitoring
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Daily monitoring only; no CrewAI kickoff and no trading execution.
+    - cron: '15 17 * * *'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  monitoring:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MONITORING_AS_OF_UTC: ${{ vars.MONITORING_AS_OF_UTC }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install monitoring dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Download latest quant-lab artifacts
+        run: |
+          mkdir -p artifacts/incoming
+          RUN_ID=$(gh run list --workflow quant-lab.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$RUN_ID" ]; then
+            echo "Reading latest completed quant-lab run: $RUN_ID"
+            gh run download "$RUN_ID" --dir artifacts/incoming || echo "Artifact download unavailable; monitoring will report missing inputs"
+          else
+            echo "No completed quant-lab run found; monitoring will report missing inputs"
+          fi
+
+      - name: Build monitoring snapshot and daily report
+        run: |
+          python scripts/run_monitoring_snapshot.py \
+            --artifacts-root artifacts/incoming \
+            --as-of-utc "${MONITORING_AS_OF_UTC:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" \
+            --output artifacts/monitoring
+
+      - name: Publish monitoring summary
+        if: always()
+        run: |
+          echo '## Monitoring & Daily Reporting' >> "$GITHUB_STEP_SUMMARY"
+          find artifacts/monitoring -type f -maxdepth 5 -print >> "$GITHUB_STEP_SUMMARY" || true
+          REPORT=$(find artifacts/monitoring -name daily_report.json -print -quit || true)
+          if [ -n "$REPORT" ]; then
+            python - <<'PY' "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+          import json, sys
+          report = json.load(open(sys.argv[1], encoding='utf-8'))
+          print(f"- Status: `{report.get('status', 'UNKNOWN')}`")
+          print(f"- Paper only: `{report.get('paper_only')}`")
+          print(f"- Live execution allowed: `{report.get('live_execution_allowed')}`")
+          print(f"- Open alerts: `{len(report.get('open_alerts', []))}`")
+          print(f"- Report hash: `{report.get('audit', {}).get('report_hash', '')}`")
+          PY
+          fi
+
+      - name: Validate monitoring artifacts
+        if: always()
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
+
+      - name: Upload monitoring artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gold-x-quant-lab-monitoring-${{ github.run_id }}
+          path: artifacts/monitoring/
+          if-no-files-found: error
+          retention-days: 14

@@ -37,4 +37,21 @@ live_execution_allowed=false
 - تنبيه المخاطر لا يغير `CIO_GATE` ولا ينشئ صفقة.
 - إعادة تشغيل نفس الدورة لا تستبدل snapshot أو تضيف تنبيهات مكررة.
 
-تقرأ واجهة Streamlit آخر `daily_report.json` من `artifacts/monitoring` في تبويب **Monitoring & Daily Reporting** للعرض فقط.
+يقرأ النظام آخر `daily_report.json` من `artifacts/monitoring` في تبويب **Monitoring & Daily Reporting** للعرض فقط.
+
+## قراءة artifacts الفعلية والحسابات اليومية
+
+`monitoring_readers.py` يقرأ أحدث:
+
+- `XAU_USD.csv` مع hash وrow count وfreshness وفحوص الترتيب والتكرار.
+- `run_manifest.json` و`agent_trace.json`.
+- مخرجات `paper_execution` ويحسب accepted وblocked وduplicate وinsufficient-data وsettled والعائد الورقي.
+- `risk-events.jsonl` ويتحقق من hash chain ويجمع أنواع الأحداث.
+
+لا تُحوّل الملفات المفقودة إلى أصفار؛ تظهر كـ`MISSING` أو `NOT_RUN` وتدخل في `limitations`.
+
+## التشغيل المجدول
+
+أضيف workflow مستقل باسم `monitoring-daily.yml` يعمل يدويًا أو يوميًا وفق cron. يقوم فقط بتنزيل آخر artifact مكتمل من `quant-lab.yml`، ثم يبني snapshot والتقرير ويرفع artifacts المراقبة. لا يشغل CrewAI، ولا ينفذ Paper Execution، ولا يرسل أوامر حقيقية، ولا يغير `CIO_GATE`.
+
+إذا تعذر تنزيل artifact أو لم يوجد تشغيل سابق، ينتج التقرير حالة ناقصة/محجوبة مع طلب مورد صريح بدل اختلاق بيانات.

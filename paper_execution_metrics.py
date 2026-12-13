@@ -13,6 +13,10 @@ def summarize_run(run_output: dict[str, Any]) -> dict[str, Any]:
     for item in results:
         status = str(item.get("status") or (item.get("settlement") or {}).get("status") or "UNKNOWN")
         by_status[status] = by_status.get(status, 0) + 1
+    accepted_count = sum(1 for item in results if item.get("signal") is not None or item.get("decision") is not None)
+    blocked_count = by_status.get("BLOCKED", 0)
+    duplicate_count = by_status.get("DUPLICATE", 0)
+    insufficient_data_count = by_status.get("INSUFFICIENT_DATA", 0)
     cumulative = 0.0
     peak = 0.0
     max_drawdown = 0.0
@@ -22,6 +26,10 @@ def summarize_run(run_output: dict[str, Any]) -> dict[str, Any]:
         max_drawdown = max(max_drawdown, peak - cumulative)
     return {
         "trade_count": len(results),
+        "accepted_count": accepted_count,
+        "blocked_count": blocked_count,
+        "duplicate_count": duplicate_count,
+        "insufficient_data_count": insufficient_data_count,
         "settled_count": len(completed),
         "status_counts": by_status,
         "mean_net_return_pct": sum(returns) / len(returns) if returns else None,
