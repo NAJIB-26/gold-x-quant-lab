@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gold-x-quant-lab.local/schemas/monitoring_alert.schema.json",
+  "title": "Monitoring Alert",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["alert_id", "dedupe_key", "monitoring_run_id", "category", "severity", "status", "message", "actual", "threshold", "paper_only", "live_execution_allowed"],
+  "properties": {
+    "alert_id": {"type": "string", "minLength": 1},
+    "dedupe_key": {"type": "string", "minLength": 1},
+    "monitoring_run_id": {"type": "string", "minLength": 1},
+    "category": {"enum": ["DATA", "PIPELINE", "EXECUTION", "RISK", "SIGNAL_QUALITY", "INTEGRITY"]},
+    "severity": {"enum": ["INFO", "WARNING", "ERROR", "CRITICAL"]},
+    "status": {"enum": ["OPEN", "ACKNOWLEDGED", "RESOLVED", "SUPPRESSED"]},
+    "message": {"type": "string", "minLength": 1},
+    "actual": {},
+    "threshold": {},
+    "evidence": {"type": "array", "items": {"type": "object"}},
+    "first_seen_utc": {"type": "string", "format": "date-time"},
+    "last_seen_utc": {"type": "string", "format": "date-time"},
+    "paper_only": {"const": true},
+    "live_execution_allowed": {"const": false}
+  }
+}

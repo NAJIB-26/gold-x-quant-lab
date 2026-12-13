@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gold-x-quant-lab.local/schemas/monitoring_snapshot.schema.json",
+  "title": "Monitoring Snapshot",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["monitoring_run_id", "as_of_utc", "report_date", "components", "sources", "paper_only", "live_execution_allowed"],
+  "properties": {
+    "monitoring_run_id": {"type": "string", "minLength": 1},
+    "as_of_utc": {"type": "string", "format": "date-time"},
+    "report_date": {"type": "string", "format": "date"},
+    "timezone": {"type": "string", "minLength": 1},
+    "rules_version": {"type": "string", "minLength": 1},
+    "input_manifest_hash": {"type": "string", "minLength": 1},
+    "sources": {"type": "array", "items": {"type": "object"}},
+    "components": {"type": "object", "additionalProperties": {"type": "object"}},
+    "open_alert_count": {"type": "integer", "minimum": 0},
+    "overall_status": {"enum": ["HEALTHY", "DEGRADED", "BLOCKED", "FAILED"]},
+    "paper_only": {"const": true},
+    "live_execution_allowed": {"const": false}
+  }
+}

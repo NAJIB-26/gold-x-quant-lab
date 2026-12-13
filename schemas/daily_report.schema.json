@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gold-x-quant-lab.local/schemas/daily_report.schema.json",
+  "title": "Daily Monitoring Report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["report_id", "report_date", "report_version", "as_of_utc", "status", "snapshot_id", "sections", "open_alerts", "audit", "paper_only", "live_execution_allowed"],
+  "properties": {
+    "report_id": {"type": "string", "minLength": 1},
+    "report_date": {"type": "string", "format": "date"},
+    "report_version": {"type": "integer", "minimum": 1},
+    "as_of_utc": {"type": "string", "format": "date-time"},
+    "status": {"enum": ["COMPLETE", "PARTIAL", "BLOCKED", "REPLAYED"]},
+    "snapshot_id": {"type": "string", "minLength": 1},
+    "sections": {"type": "object"},
+    "open_alerts": {"type": "array", "items": {"type": "object"}},
+    "limitations": {"type": "array", "items": {"type": "string"}},
+    "audit": {
+      "type": "object",
+      "required": ["input_manifest_hash", "rules_version", "report_hash"],
+      "properties": {
+        "input_manifest_hash": {"type": "string", "minLength": 1},
+        "rules_version": {"type": "string", "minLength": 1},
+        "report_hash": {"type": "string", "minLength": 1},
+        "previous_report_id": {"type": ["string", "null"]}
+      }
+    },
+    "paper_only": {"const": true},
+    "live_execution_allowed": {"const": false}
+  }
+}

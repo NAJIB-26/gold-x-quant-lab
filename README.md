@@ -247,3 +247,17 @@ stop-distance size, checks exposure/concurrency/drawdown limits, updates a
 hypothetical capital snapshot after settlement, and records risk events through
 the hash-chained ledger. It is intentionally a standalone gate before future
 integration with `PaperExecutionEngine`.
+
+## Monitoring and daily reporting — phase 5 design
+
+Phase 5 defines operational monitoring for data freshness, pipeline health,
+paper execution, hypothetical risk, alerts, and reproducible daily reports.
+“Live” means observing incoming research data and artifacts; it does not mean
+live trading. The design is documented in
+[`docs/monitoring_reporting_phase5_design.md`](docs/monitoring_reporting_phase5_design.md).
+Its contracts are defined in
+[`schemas/monitoring_snapshot.schema.json`](schemas/monitoring_snapshot.schema.json),
+[`schemas/monitoring_alert.schema.json`](schemas/monitoring_alert.schema.json),
+and [`schemas/daily_report.schema.json`](schemas/daily_report.schema.json).
+Reports fail closed on stale or invalid inputs, preserve revisions, and cannot
+change the deterministic CIO gate or submit live orders.
