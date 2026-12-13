@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NAJIB-26/gold-x-quant-lab/schemas/research_signal.schema.json",
+  "title": "Gold X Experimental Research Signal",
+  "description": "A paper-only research signal; never a live order or investment recommendation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "signal_id", "run_id", "agent", "created_at_utc", "signal_type", "action",
+    "paper_only", "live_execution_allowed", "horizon", "anchor_date", "anchor_price",
+    "expected_range", "agent_confidence", "confidence_type", "rationale_summary",
+    "evidence", "failure_condition", "data_gaps", "status", "policy_version"
+  ],
+  "properties": {
+    "signal_id": {"type": "string", "minLength": 1},
+    "run_id": {"type": "string", "minLength": 1},
+    "agent": {"type": "string", "minLength": 1},
+    "created_at_utc": {"type": "string", "format": "date-time"},
+    "signal_type": {"const": "experimental_decision"},
+    "action": {"enum": ["BUY", "SELL", "HOLD", "REDUCE", "NO_ACTION"]},
+    "paper_only": {"const": true},
+    "live_execution_allowed": {"const": false},
+    "horizon": {"type": "string", "minLength": 1},
+    "anchor_date": {"type": "string", "minLength": 1},
+    "anchor_price": {"type": "number", "exclusiveMinimum": 0},
+    "expected_range": {
+      "type": "object",
+      "required": ["low", "high"],
+      "additionalProperties": false,
+      "properties": {
+        "low": {"type": "number", "exclusiveMinimum": 0},
+        "high": {"type": "number", "exclusiveMinimum": 0},
+        "midpoint": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "entry_price": {"type": ["number", "null"], "exclusiveMinimum": 0},
+    "take_profit": {"type": ["number", "null"], "exclusiveMinimum": 0},
+    "stop_loss": {"type": ["number", "null"], "exclusiveMinimum": 0},
+    "agent_confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    "confidence_type": {"const": "subjective_uncalibrated"},
+    "rationale_summary": {"type": "string", "minLength": 1},
+    "evidence": {"type": "array", "items": {"type": "object"}},
+    "failure_condition": {"type": "string", "minLength": 1},
+    "data_gaps": {"type": "array", "items": {"type": "object"}},
+    "market_regime": {"type": ["object", "null"]},
+    "status": {"enum": ["PROPOSED", "UNDER_REVIEW", "ACCEPTED_FOR_PAPER", "REJECTED", "BLOCKED", "EXECUTED_PAPER", "RESOLVED"]},
+    "policy_version": {"type": "string", "minLength": 1}
+  }
+}

@@ -73,7 +73,14 @@ orchestrator also runs the deterministic xau_usd_20d_momentum_reference backtest
 backtest.py and stores crisis_2008.json and crisis_2020.json; never replace those files
 with prose or fabricate XGBoost metrics. Do not treat a date range alone as a performance
 metric. Do not tune on the final holdout. Do not claim execution or metrics without
-executable evidence.""",
+executable evidence.
+
+If the evidence supports a trading view, include an optional `metrics.experimental_signal`
+object with action (BUY/SELL/HOLD/REDUCE/NO_ACTION), horizon, anchor_date, anchor_price,
+expected_range {low, high}, agent_confidence, confidence_type='subjective_uncalibrated',
+rationale_summary, evidence, failure_condition, data_gaps, status='PROPOSED',
+paper_only=true, and live_execution_allowed=false. This is a paper signal only and
+must never be presented as a final or live decision.""",
         expected_output="Reproducible experiment code and results with explicit split indices and no fabricated metrics.",
         agent=a["quant"],
         context=[t_econ, t_data],
@@ -99,7 +106,11 @@ numeric values, state the result, and document a liquid XAU/USD assumption. If a
 failed or evidence is missing, return BLOCKED.
 
 {JSON_RULES}
-Set gate=\"TRADING_GATE\" and include cost-tool evidence and thresholds.
+Set gate="TRADING_GATE" and include cost-tool evidence and thresholds. You may include
+`metrics.experimental_signal` with a paper-only BUY/SELL/HOLD/REDUCE/NO_ACTION proposal,
+entry_price, take_profit, stop_loss, horizon, expected_range, subjective_uncalibrated
+agent_confidence, rationale_summary, failure_condition, and data_gaps. Set paper_only=true
+and live_execution_allowed=false; never call it a final decision or live order.
 """,
         expected_output="One valid TRADING_GATE JSON object.",
         agent=a["trader"],

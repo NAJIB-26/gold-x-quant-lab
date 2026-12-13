@@ -165,3 +165,18 @@ slippage, and net return. Current version `paper_close_only_v1` is deliberately
 conservative and does not infer intraday order sequencing from daily OHLC data.
 Results are experimental paper evidence, not a recommendation or a live trading
 approval.
+
+
+## Experimental Signals
+
+Agents may optionally emit a structured `metrics.experimental_signal` object for
+research and paper simulation. It must be labelled `signal_type=experimental_decision`,
+`paper_only=true`, and `live_execution_allowed=false`. Supported actions are
+`BUY`, `SELL`, `HOLD`, `REDUCE`, and `NO_ACTION`. Every signal requires an expected
+range, evidence, failure condition, data gaps, and a subjective uncalibrated
+confidence value. It is never the deterministic CIO decision and it cannot submit
+live orders.
+
+The Streamlit **Experimental Signals** tab displays these signals with a prominent
+research-only warning. It is intended for testing how agent proposals perform in
+paper execution, not for investment advice or live trading.

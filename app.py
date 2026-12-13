@@ -39,6 +39,10 @@ load_runtime_secrets()
 
 st.title("Gold X Quant Lab")
 st.caption("Institutional-style, research-only XAU/USD quant workflow")
+st.warning(
+    "EXPERIMENTAL RESEARCH ONLY — PAPER SIMULATION — NO LIVE EXECUTION. "
+    "BUY/SELL/HOLD outputs are not investment advice or live orders."
+)
 
 if "agent_trace" not in st.session_state:
     trace_paths = sorted(Path("artifacts").glob("*/agent_trace.json"), reverse=True)
@@ -116,7 +120,7 @@ if st.button("Run sequential quant crew", type="primary", disabled=not can_run):
             st.exception(exc)
 
 st.divider()
-trace_tab, collaboration_tab = st.tabs(["Agent audit trail", "Collaboration plan"])
+trace_tab, signals_tab, collaboration_tab = st.tabs(["Agent audit trail", "Experimental Signals", "Collaboration plan"])
 with trace_tab:
     st.subheader("Agent decisions and handoffs")
     st.caption(
@@ -146,6 +150,35 @@ with trace_tab:
                 st.markdown(f"**{title}**")
                 st.write(value)
             st.caption(f"التسليم إلى: {item.get('handoff_to')}")
+
+with signals_tab:
+    st.subheader("Experimental Signals")
+    st.error(
+        "RESEARCH ONLY — PAPER SIMULATION — NO LIVE EXECUTION. "
+        "الإشارات المعروضة اقتراحات تجريبية وليست توصيات استثمارية."
+    )
+    trace = st.session_state.get("agent_trace")
+    signals = [
+        {"agent": item.get("agent"), **item["experimental_signal"]}
+        for item in (trace or {}).get("agents", [])
+        if item.get("experimental_signal")
+    ]
+    if not signals:
+        st.info("لم تُسجل إشارة تجريبية منظمة في آخر تشغيل.")
+    else:
+        for signal in signals:
+            st.markdown(f"### {signal['agent']} — {signal['action']} — {signal['status']}")
+            st.caption("paper_only=true | live_execution_allowed=false | confidence is subjective and uncalibrated")
+            left, right = st.columns(2)
+            with left:
+                st.write("**النطاق المتوقع:**", signal.get("expected_range"))
+                st.write("**الدخول / الهدف / الوقف:**", signal.get("entry_price"), signal.get("take_profit"), signal.get("stop_loss"))
+                st.write("**الأفق وتاريخ المرساة:**", signal.get("horizon"), signal.get("anchor_date"))
+            with right:
+                st.write("**درجة الاقتناع الذاتية:**", signal.get("agent_confidence"))
+                st.write("**ملخص السبب:**", signal.get("rationale_summary"))
+                st.write("**شرط الفشل:**", signal.get("failure_condition"))
+                st.write("**نقص البيانات:**", signal.get("data_gaps") or "لا يوجد")
 
 with collaboration_tab:
     st.subheader("Structured collaboration contract")

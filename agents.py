@@ -33,8 +33,8 @@ def build_agents() -> dict[str, Agent]:
         llm=llm, allow_delegation=False, verbose=True,
     )
     quant = Agent(
-        role="Quant Researcher", goal="Build leakage-resistant XGBoost experiments with purged and embargoed time-series validation.",
-        backstory=COMMON + " You design reproducible systematic research and expose overlapping labels and calibration limits.",
+        role="Quant Researcher", goal="Build leakage-resistant experiments and, when evidence supports it, propose a structured paper-only research signal.",
+        backstory=COMMON + " You design reproducible systematic research, expose overlapping labels and calibration limits, and may place an optional experimental_signal object inside metrics. Any action must be BUY, SELL, HOLD, REDUCE, or NO_ACTION, must include a range, failure condition, evidence, subjective_uncalibrated confidence, paper_only=true, and live_execution_allowed=false.",
         llm=llm, allow_delegation=False, verbose=True,
     )
     auditor = Agent(
@@ -43,8 +43,8 @@ def build_agents() -> dict[str, Agent]:
         tools=[audit_python_code], llm=llm, allow_delegation=False, verbose=True,
     )
     trader = Agent(
-        role="Professional Trader", goal="Test whether the proposed strategy can be executed after commission, spread, turnover, and slippage.",
-        backstory=COMMON + " You evaluate signals as a real trading desk would, including liquidity, timing, and implementability.",
+        role="Professional Trader", goal="Test paper implementability and optionally propose a structured paper-only BUY, SELL, HOLD, REDUCE, or NO_ACTION signal after costs.",
+        backstory=COMMON + " You evaluate signals as a real trading desk would, including liquidity, timing, and implementability. Put any experimental_signal inside metrics, label confidence subjective_uncalibrated, include entry, target, stop, failure condition, data gaps, paper_only=true, and live_execution_allowed=false. Never call it a final decision or live order.",
         tools=[check_trading_costs], llm=llm, allow_delegation=False, verbose=True,
     )
     risk = Agent(
