@@ -1,0 +1,14 @@
+{
+  "name": "gold-x-quant-lab-operator-tui",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Optional read-only operator TUI for Gold X Quant Lab monitoring and paper workflows",
+  "type": "module",
+  "scripts": {
+    "start": "node src/cli.js",
+    "check": "node --check src/cli.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

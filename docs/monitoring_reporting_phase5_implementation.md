@@ -55,3 +55,9 @@ live_execution_allowed=false
 أضيف workflow مستقل باسم `monitoring-daily.yml` يعمل يدويًا أو يوميًا وفق cron. يقوم فقط بتنزيل آخر artifact مكتمل من `quant-lab.yml`، ثم يبني snapshot والتقرير ويرفع artifacts المراقبة. لا يشغل CrewAI، ولا ينفذ Paper Execution، ولا يرسل أوامر حقيقية، ولا يغير `CIO_GATE`.
 
 إذا تعذر تنزيل artifact أو لم يوجد تشغيل سابق، ينتج التقرير حالة ناقصة/محجوبة مع طلب مورد صريح بدل اختلاق بيانات.
+
+## Operator TUI الاختياري
+
+أضيفت حزمة `operator-tui/` كواجهة محلية اختيارية read-only. لا تدخل في GitHub Actions ولا في مسار CrewAI، ويمكن استخدامها لعرض آخر تقرير، تشغيل snapshot المراقبة يدويًا، أو قراءة حالة Actions عبر `gh`.
+
+يمكن كذلك تثبيت مهارة `create-agent-tui` من OpenRouter اختياريًا لإنشاء واجهة وكيل تجريبية مستقلة. هذه المهارة ليست شرطًا لتشغيل المختبر، ولا تعالج حصص OpenRouter أو fallback متعدد المزودين. سياسة `operator-tui/agent-policy.json` تمنع اعتبارها مصدرًا وحيدًا للقرار وتبقي `paper_only=true` و`live_execution_allowed=false`.

@@ -1,0 +1,22 @@
+{
+  "mode": "optional-diagnostic",
+  "default_provider": "openrouter",
+  "allow_external_llm": false,
+  "allowed_operations": [
+    "read_monitoring_report",
+    "read_artifacts",
+    "read_github_actions",
+    "run_monitoring_snapshot"
+  ],
+  "denied_operations": [
+    "live_order",
+    "broker_connection",
+    "change_cio_gate",
+    "change_risk_limits",
+    "bypass_no_go",
+    "overwrite_audit_artifact"
+  ],
+  "paper_only": true,
+  "live_execution_allowed": false,
+  "secrets_source": "environment-only"
+}
