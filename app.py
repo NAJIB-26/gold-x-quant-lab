@@ -382,7 +382,7 @@ with monitoring_tab:
         })
         if report.get("open_alerts"):
             st.markdown("**Open alerts**")
-            st.dataframe(report["open_alerts"], use_container_width=True)
+            st.dataframe(report["open_alerts"], width="stretch")
         st.markdown("**Audit manifest**")
         st.json(report.get("audit", {}))
         st.markdown("**Limitations**")
