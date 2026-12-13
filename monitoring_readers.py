@@ -127,8 +127,8 @@ def collect_artifact_components(root: str | Path, *, as_of_utc: str, price_max_a
     quality_errors = []
     if source.get("freshness_status") == "FRESH" and source_errors:
         quality_errors.extend(source_errors)
-    if quality_errors:
-        components["data_quality"] = {"status": "BLOCKED", "metrics": {"errors": quality_errors}}
+    if quality_errors or source.get("freshness_status") in {"MISSING", "INVALID"}:
+        components["data_quality"] = {"status": "BLOCKED", "metrics": {"errors": quality_errors or source_errors}}
     else:
         components["data_quality"] = {"status": "HEALTHY" if source.get("freshness_status") == "FRESH" else "DEGRADED", "metrics": {"errors": source_errors}}
     return [source], components, limitations
