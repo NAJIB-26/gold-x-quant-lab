@@ -202,3 +202,14 @@ python scripts/run_signal_paper_execution.py \
 The output records the original signal, the converted decision, the paper trade,
 execution costs, exit reason, and source. Agent signals remain experimental
 research proposals; the deterministic gate decision is unchanged.
+
+## Paper execution management and monitoring — phase 3 design
+
+The phase-3 architecture separates validated signals, paper decisions, simulated
+orders, positions, settlements, and monitoring metrics. It is specified in
+[`docs/paper_execution_phase3_design.md`](docs/paper_execution_phase3_design.md).
+The append-only ledger and run contracts are defined in
+[`schemas/paper_execution_ledger.schema.json`](schemas/paper_execution_ledger.schema.json)
+and [`schemas/paper_execution_run.schema.json`](schemas/paper_execution_run.schema.json).
+This is a design contract for the next implementation increments; it does not
+enable live execution and cannot change the deterministic CIO gate.

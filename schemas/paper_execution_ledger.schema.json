@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gold-x-quant-lab.local/schemas/paper_execution_ledger.schema.json",
+  "title": "Paper Execution Ledger Record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id",
+    "run_id",
+    "entity_id",
+    "event_type",
+    "event_time_utc",
+    "payload",
+    "paper_only",
+    "live_execution_allowed"
+  ],
+  "properties": {
+    "event_id": {"type": "string", "minLength": 1},
+    "run_id": {"type": "string", "minLength": 1},
+    "entity_id": {"type": "string", "minLength": 1},
+    "event_type": {
+      "type": "string",
+      "enum": ["SIGNAL_ACCEPTED", "BLOCKED", "DECISION_CREATED", "ORDER_FILLED", "POSITION_OPENED", "POSITION_EXITED", "SETTLED", "INSUFFICIENT_DATA", "DUPLICATE", "DATA_QUALITY_ERROR"]
+    },
+    "event_time_utc": {"type": "string", "format": "date-time"},
+    "source_timestamp": {"type": ["string", "null"], "format": "date-time"},
+    "previous_event_hash": {"type": ["string", "null"]},
+    "event_hash": {"type": "string", "minLength": 1},
+    "paper_only": {"const": true},
+    "live_execution_allowed": {"const": false},
+    "payload": {"type": "object"}
+  }
+}
