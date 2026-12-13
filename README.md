@@ -38,6 +38,16 @@ python main.py
 
 Streamlit is an optional dashboard; GitHub Actions can run the report without it. Streamlit deployments can provide flat secrets such as `FRED_API_KEY`, `TWELVE_DATA_API_KEY`, and `OPENROUTER_API_KEY` in Streamlit secrets. The app loads those values for agent startup. `app.py` is the dashboard entrypoint.
 
+يحتوي الموقع على تبويب **Operator Console** اختياري مرتبط بنفس `artifacts/monitoring` التي يقرأها `operator-tui`. يستطيع التبويب بناء snapshot مراقبة حتمي أو قراءة حالة GitHub Actions فقط؛ لا يشغل CrewAI ولا ينفذ Paper Execution ولا يغير `CIO_GATE`. وللتشغيل المحلي:
+
+```bash
+cd operator-tui
+npm run check
+npm start
+```
+
+مهارة OpenRouter `create-agent-tui` اختيارية للتشخيص وتجارب tool calling، وليست dependency للموقع أو مسار CI. المسار الأساسي يظل Python/CrewAI مع fallback والبوابات الحتمية.
+
 `llm_router.py` supports ordered provider failover with isolated sessions. A provider-specific assistant/tool history is never replayed to another provider. OpenRouter is the default native-tool path; Gemini native tools are deliberately disabled until thought-signature handling is validated. The workflow runs `scripts/llm_smoke_test.py` before CrewAI and records a failed smoke test as `RESOURCE_REQUEST` instead of starting agents. The router enforces `LLM_MAX_TOOL_ROUNDS`, rejects empty provider responses, records the resolved model, and classifies provider HTTP errors without fabricating data.
 
 ## تشغيل الوكلاء على GitHub فقط

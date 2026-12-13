@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import os
 import json
+import shutil
+import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -38,6 +41,50 @@ def latest_monitoring_report() -> dict | None:
         return json.loads(reports[0].read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
+
+
+def run_safe_monitoring_snapshot() -> tuple[int, str, str]:
+    """Run only the deterministic monitoring builder; never runs CrewAI or trading."""
+    run_id = "operator_" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    output_root = Path("artifacts/monitoring/operator_runs") / run_id
+    command = [
+        sys.executable,
+        "scripts/run_monitoring_snapshot.py",
+        "--artifacts-root",
+        "artifacts",
+        "--run-id",
+        run_id,
+        "--output",
+        str(output_root),
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        return completed.returncode, completed.stdout.strip(), completed.stderr.strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 1, "", str(exc)
+
+
+def read_github_actions() -> str:
+    """Read-only GitHub Actions status when gh is available on the host."""
+    if not shutil.which("gh"):
+        return "gh is not installed on this host."
+    try:
+        completed = subprocess.run(
+            ["gh", "run", "list", "--limit", "10", "--json", "databaseId,name,status,conclusion,createdAt"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        return (completed.stdout or completed.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return str(exc)
 
 
 st.set_page_config(
@@ -148,8 +195,8 @@ if st.button("Run sequential quant crew", type="primary", disabled=not can_run):
             st.exception(exc)
 
 st.divider()
-trace_tab, signals_tab, collaboration_tab, controls_tab, monitoring_tab = st.tabs([
-    "Agent audit trail", "Experimental Signals", "Collaboration plan", "Model & Decision Controls", "Monitoring & Daily Reporting"
+trace_tab, signals_tab, collaboration_tab, controls_tab, monitoring_tab, operator_tab = st.tabs([
+    "Agent audit trail", "Experimental Signals", "Collaboration plan", "Model & Decision Controls", "Monitoring & Daily Reporting", "Operator Console"
 ])
 with trace_tab:
     st.subheader("Agent decisions and handoffs")
@@ -340,5 +387,66 @@ with monitoring_tab:
         st.json(report.get("audit", {}))
         st.markdown("**Limitations**")
         st.write(report.get("limitations") or ["None recorded."])
+
+with operator_tab:
+    st.subheader("Operator Console — Optional")
+    st.caption(
+        "هذه الواجهة مرتبطة بنفس artifacts التي يقرأها Operator TUI. "
+        "الإجراءات المتاحة read-only أو تبني تقرير مراقبة حتميًا فقط."
+    )
+    st.warning(
+        "لا يشغل هذا التبويب CrewAI، ولا ينفذ Paper Execution، ولا يرسل أوامر، "
+        "ولا يغير CIO_GATE أو حدود المخاطر."
+    )
+    current_report = latest_monitoring_report()
+    if current_report:
+        executive = current_report.get("sections", {}).get("executive", {})
+        left, right, third = st.columns(3)
+        left.metric("Latest status", executive.get("overall_status", current_report.get("status", "UNKNOWN")))
+        right.metric("Open alerts", executive.get("open_alert_count", 0))
+        third.metric("Paper only", "YES" if current_report.get("paper_only", True) else "CHECK")
+    else:
+        st.info("لا يوجد تقرير حالي؛ يمكن بناء snapshot من artifacts الموجودة.")
+
+    if st.button("Build safe monitoring snapshot", type="secondary"):
+        with st.spinner("Building deterministic monitoring snapshot…"):
+            return_code, stdout, stderr = run_safe_monitoring_snapshot()
+        if return_code == 0:
+            st.success("تم بناء تقرير المراقبة دون تشغيل الوكلاء أو التداول.")
+            if stdout:
+                st.code(stdout, language="json")
+            st.rerun()
+        else:
+            st.error("فشل بناء تقرير المراقبة؛ لم يتم اعتبار الدورة ناجحة.")
+            if stdout:
+                st.code(stdout, language="text")
+            if stderr:
+                st.code(stderr, language="text")
+
+    st.divider()
+    st.markdown("**GitHub Actions — read-only**")
+    if st.button("Refresh Actions status"):
+        st.code(read_github_actions(), language="json")
+
+    st.divider()
+    st.markdown("**Optional OpenRouter Agent TUI**")
+    st.write(
+        "يمكن تشغيل TUI الاختياري محليًا للتشخيص وتجارب tool calling، "
+        "لكن لا يعتمد عليه الموقع كمصدر وحيد للنموذج ولا يملك صلاحية تجاوز البوابات."
+    )
+    st.code(
+        "cd operator-tui\nnpm start\n\n"
+        "# optional skill integration\n"
+        "gh skill install OpenRouterTeam/skills create-agent-tui --scope project",
+        language="bash",
+    )
+    st.json({
+        "operator_tui": "optional",
+        "shared_artifacts": "artifacts/monitoring",
+        "paper_only": True,
+        "live_execution_allowed": False,
+        "official_gate_override_allowed": False,
+        "openrouter_agent_required": False,
+    })
 
 st.caption("Research and paper-trading only. This app never places live orders.")

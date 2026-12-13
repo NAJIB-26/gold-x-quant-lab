@@ -14,27 +14,23 @@ function shell(command, args = []) {
   return (result.stdout || result.stderr || "").trim();
 }
 
-function newestJson(directory, matcher) {
-  if (!existsSync(directory)) return null;
-  const files = readdirSync(directory)
-    .filter((name) => matcher.test(name))
-    .map((name) => ({ name, mtime: requireStat(join(directory, name)) }))
-    .sort((a, b) => b.mtime - a.mtime);
-  return files[0] ? join(directory, files[0].name) : null;
-}
-
 function requireStat(path) {
   try { return statSync(path).mtimeMs; } catch { return 0; }
 }
 
-function latestReport() {
-  const candidates = [];
-  for (const directory of [monitoringRoot, artifactsRoot]) {
-    if (!existsSync(directory)) continue;
-    for (const name of readdirSync(directory)) {
-      if (/daily.*report.*\.json$|report.*daily.*\.json$/i.test(name)) candidates.push(join(directory, name));
-    }
+function reportFiles(directory) {
+  if (!existsSync(directory)) return [];
+  const files = [];
+  for (const name of readdirSync(directory)) {
+    const path = join(directory, name);
+    if (statSync(path).isDirectory()) files.push(...reportFiles(path));
+    else if (/daily.*report.*\.json$|report.*daily.*\.json$/i.test(name)) files.push(path);
   }
+  return files;
+}
+
+function latestReport() {
+  const candidates = [...new Set([monitoringRoot, artifactsRoot].flatMap(reportFiles))];
   return candidates.sort((a, b) => requireStat(b) - requireStat(a))[0] ?? null;
 }
 
@@ -43,15 +39,17 @@ function printReport() {
   if (!path) return console.log("لا يوجد تقرير يومي محفوظ.");
   try {
     const report = JSON.parse(readFileSync(path, "utf8"));
+    const sections = report.sections ?? {};
+    const executive = sections.executive ?? {};
     console.log(JSON.stringify({
       path,
-      overall_status: report.overall_status ?? report.status ?? "UNKNOWN",
+      overall_status: executive.overall_status ?? report.overall_status ?? report.status ?? "UNKNOWN",
       as_of_utc: report.as_of_utc ?? null,
-      pipeline: report.pipeline?.status ?? null,
-      signals: report.signals?.status ?? null,
-      paper_execution: report.paper_execution?.status ?? null,
-      risk: report.risk?.status ?? null,
-      alerts_open: report.alerts?.open_count ?? null,
+      pipeline: sections.pipeline_health?.status ?? report.pipeline?.status ?? null,
+      signals: sections.signal_health?.status ?? report.signals?.status ?? null,
+      paper_execution: sections.paper_execution?.status ?? report.paper_execution?.status ?? null,
+      risk: sections.risk_and_capital?.status ?? report.risk?.status ?? null,
+      alerts_open: executive.open_alert_count ?? report.alerts?.open_count ?? null,
       paper_only: report.paper_only ?? true,
       live_execution_allowed: report.live_execution_allowed ?? false
     }, null, 2));
@@ -64,7 +62,14 @@ function printReport() {
 function runMonitoring() {
   const script = join(root, "scripts", "run_monitoring_snapshot.py");
   if (!existsSync(script)) return console.log("لم يتم العثور على مشغل المراقبة.");
-  const result = spawnSync("python3", [script], { cwd: root, encoding: "utf8", stdio: "inherit" });
+  const runId = `operator_${new Date().toISOString().replace(/[-:.]/g, "")}`;
+  const outputRoot = join(monitoringRoot, "operator_runs", runId);
+  const result = spawnSync("python3", [
+    script,
+    "--artifacts-root", artifactsRoot,
+    "--run-id", runId,
+    "--output", outputRoot,
+  ], { cwd: root, encoding: "utf8", stdio: "inherit" });
   if (result.status !== 0) process.exitCode = result.status ?? 1;
 }
 
