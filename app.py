@@ -13,6 +13,7 @@ from streamlit.errors import StreamlitSecretNotFoundError
 
 from agents import build_agents
 from agent_trace import build_agent_trace
+from control_config import ControlConfig, advisory_score, apply_model_config, save_control_config
 from llm_router import configured_provider_names
 from runtime_config import load_runtime_secrets
 from tasks import build_tasks
@@ -56,6 +57,20 @@ missing_data = [
     name for name in ("FRED_API_KEY", "TWELVE_DATA_API_KEY") if not os.getenv(name)
 ]
 providers = configured_provider_names()
+if "control_config" not in st.session_state:
+    default_provider = providers[0] if providers else "openrouter"
+    default_model_env = {
+        "openrouter": "MODEL_OPENROUTER",
+        "gemini": "MODEL_GEMINI",
+        "groq": "MODEL_GROQ",
+        "cerebras": "MODEL_CEREBRAS",
+        "fcc": "MODEL_FCC",
+        "ollama": "MODEL_OLLAMA",
+    }.get(default_provider)
+    st.session_state["control_config"] = ControlConfig(
+        provider_order=default_provider,
+        model=os.getenv(default_model_env, "deepseek/deepseek-chat") if default_model_env else "deepseek/deepseek-chat",
+    )
 
 left, right = st.columns(2)
 with left:
@@ -91,6 +106,8 @@ if not can_run:
 if st.button("Run sequential quant crew", type="primary", disabled=not can_run):
     with st.spinner("Running the eight-agent sequential workflow…"):
         try:
+            selected_controls = st.session_state["control_config"]
+            apply_model_config(selected_controls)
             agents = build_agents()
             tasks = build_tasks(agents)
             crew = Crew(
@@ -105,6 +122,7 @@ if st.button("Run sequential quant crew", type="primary", disabled=not can_run):
             st.session_state["agent_trace"] = build_agent_trace(
                 raw_outputs,
                 datetime.now(timezone.utc).strftime("streamlit-%Y%m%dT%H%M%SZ"),
+                control_config=selected_controls.to_dict(),
             )
             st.subheader("Final CIO report")
             st.code(str(result), language="text")
@@ -120,7 +138,9 @@ if st.button("Run sequential quant crew", type="primary", disabled=not can_run):
             st.exception(exc)
 
 st.divider()
-trace_tab, signals_tab, collaboration_tab = st.tabs(["Agent audit trail", "Experimental Signals", "Collaboration plan"])
+trace_tab, signals_tab, collaboration_tab, controls_tab = st.tabs([
+    "Agent audit trail", "Experimental Signals", "Collaboration plan", "Model & Decision Controls"
+])
 with trace_tab:
     st.subheader("Agent decisions and handoffs")
     st.caption(
@@ -233,5 +253,39 @@ with collaboration_tab:
         "إذا طلب وكيل بيانات مفقودة، تنتقل كطلب مورد صريح إلى المرحلة التالية ولا "
         "يُستبدل النقص بتخمين أو بيانات اصطناعية."
     )
+
+with controls_tab:
+    st.subheader("Model & Decision Controls")
+    st.warning(
+        "هذه الإعدادات تجريبية وقابلة للتدقيق. أوزان Risk وCIO تنتج درجة استشارية فقط، "
+        "ولا تغير قرار البوابات الحتمي ولا تسمح بالتنفيذ الحي."
+    )
+    configured = configured_provider_names()
+    default_provider = (configured[0] if configured else "openrouter")
+    current = st.session_state["control_config"]
+    provider_options = configured or [default_provider]
+    provider_index = provider_options.index(current.provider_order) if current.provider_order in provider_options else 0
+    provider = st.selectbox("LLM provider", provider_options, index=provider_index)
+    model = st.text_input("Model identifier", value=current.model)
+    risk_weight = st.slider("Risk Manager weight", 0.0, 1.0, float(current.risk_weight), 0.05)
+    cio_weight = round(1.0 - risk_weight, 2)
+    st.metric("CIO weight (normalized)", cio_weight)
+    st.caption("يجب أن يكون مجموع Risk وCIO مساويًا لـ 1. الأوزان لا تتجاوز البوابات الحتمية.")
+    candidate = ControlConfig(provider_order=provider, model=model, risk_weight=risk_weight, cio_weight=cio_weight)
+    if st.button("Save experimental controls"):
+        try:
+            path = save_control_config(candidate)
+            st.session_state["control_config"] = candidate
+            st.success(f"Saved reproducible controls to {path}")
+        except ValueError as exc:
+            st.error(str(exc))
+    st.json({
+        "provider_order": candidate.provider_order,
+        "model": candidate.model,
+        "risk_weight": candidate.risk_weight,
+        "cio_weight": candidate.cio_weight,
+        "official_gate_override_allowed": False,
+        "purpose": "experimental_advisory_only",
+    })
 
 st.caption("Research and paper-trading only. This app never places live orders.")

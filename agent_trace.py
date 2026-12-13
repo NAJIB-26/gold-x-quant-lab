@@ -92,7 +92,11 @@ def _record(agent: str, raw: str, index: int) -> dict[str, Any]:
     }
 
 
-def build_agent_trace(raw_outputs: list[str], run_id: str) -> dict[str, Any]:
+def build_agent_trace(
+    raw_outputs: list[str],
+    run_id: str,
+    control_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     records = []
     for index, agent in enumerate(AGENT_ORDER):
         raw = raw_outputs[index] if index < len(raw_outputs) else ""
@@ -102,6 +106,7 @@ def build_agent_trace(raw_outputs: list[str], run_id: str) -> dict[str, Any]:
         "run_id": run_id,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "disclosure_note": "Summaries contain auditable outputs and handoffs, not private chain-of-thought.",
+        "control_config": control_config or {"purpose": "not_recorded"},
         "fields": ["summary", "evidence", "decision", "certainty", "tools_used", "data_gaps", "blocking_reasons", "next_step"],
         "agents": records,
     }
