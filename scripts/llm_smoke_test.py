@@ -82,7 +82,7 @@ def _find_model(api_key: str, requested: str) -> tuple[dict[str, Any] | None, st
 
 def run(output: Path) -> int:
     key = os.getenv("OPENROUTER_API_KEY", "").strip()
-    model = os.getenv("MODEL_OPENROUTER", "scaledown/toolcall:free").strip()
+    model = os.getenv("MODEL_OPENROUTER", "google/gemma-4-31b-it:free").strip()
     order = os.getenv("LLM_PROVIDER_ORDER", "openrouter").split(",")
     if not key:
         return _blocked(output, "OPENROUTER_API_KEY is not configured")

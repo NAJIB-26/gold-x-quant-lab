@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Union
 import requests
 from crewai import BaseLLM
 
-DEFAULT_OPENROUTER_MODEL = "scaledown/toolcall:free"
+DEFAULT_OPENROUTER_MODEL = "google/gemma-4-31b-it:free"
 DEFAULT_MAX_TOOL_ROUNDS = 4
 
 
