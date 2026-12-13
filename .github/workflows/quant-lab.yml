@@ -30,7 +30,7 @@ jobs:
       MODEL_GEMINI: ${{ vars.MODEL_GEMINI }}
       MODEL_GROQ: ${{ vars.MODEL_GROQ }}
       LLM_MAX_INPUT_CHARS: ${{ vars.LLM_MAX_INPUT_CHARS || '24000' }}
-      LLM_MAX_OUTPUT_TOKENS: ${{ vars.LLM_MAX_OUTPUT_TOKENS || '1024' }}
+      LLM_MAX_OUTPUT_TOKENS: ${{ vars.LLM_MAX_OUTPUT_TOKENS || '4096' }}
       LLM_MAX_TOOL_ROUNDS: ${{ vars.LLM_MAX_TOOL_ROUNDS || '4' }}
       LLM_SMOKE_TEST_FILE: artifacts/llm_smoke_test.json
       MODEL_OPENROUTER: ${{ vars.MODEL_OPENROUTER || 'meta/muse-ember-1.1:free' }}

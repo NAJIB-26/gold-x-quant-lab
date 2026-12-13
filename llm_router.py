@@ -215,7 +215,7 @@ class FallbackLLM(BaseLLM):
                 "model": model,
                 "messages": session_messages,
                 "temperature": self.temperature,
-                "max_tokens": int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "1024")),
+                "max_tokens": int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "4096")),
             }
             if tools:
                 payload["tools"] = tools
