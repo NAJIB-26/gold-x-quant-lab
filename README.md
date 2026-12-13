@@ -213,3 +213,18 @@ The append-only ledger and run contracts are defined in
 and [`schemas/paper_execution_run.schema.json`](schemas/paper_execution_run.schema.json).
 This is a design contract for the next implementation increments; it does not
 enable live execution and cannot change the deterministic CIO gate.
+
+The phase-3 engine can be replayed with an agent trace or a signal list:
+
+```bash
+python scripts/run_paper_execution_engine.py \
+  --signals artifacts/<run_id>/agent_trace.json \
+  --prices artifacts/input_data/XAU_USD.csv \
+  --run-id paper_<run_id> \
+  --input-snapshot-id xau_snapshot_<date> \
+  --output-json artifacts/<run_id>/paper/engine_run.json
+```
+
+The command writes the run result, deterministic metrics, and an append-only
+`events.jsonl` ledger. It is paper-only and always reports
+`live_execution_allowed=false`.
