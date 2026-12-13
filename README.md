@@ -239,3 +239,11 @@ The decision and capital snapshot contracts are defined in
 and [`schemas/paper_capital_snapshot.schema.json`](schemas/paper_capital_snapshot.schema.json).
 This layer is paper-only, fails closed on missing risk inputs, and cannot change
 the official deterministic CIO gate or submit live orders.
+
+The phase-4 implementation is provided by `paper_risk_models.py`,
+`paper_risk_sizing.py`, `paper_risk_engine.py`, and
+`paper_capital_ledger.py`. `PaperRiskCapitalEngine` calculates a deterministic
+stop-distance size, checks exposure/concurrency/drawdown limits, updates a
+hypothetical capital snapshot after settlement, and records risk events through
+the hash-chained ledger. It is intentionally a standalone gate before future
+integration with `PaperExecutionEngine`.
