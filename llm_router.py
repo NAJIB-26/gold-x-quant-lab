@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Union
 import requests
 from crewai import BaseLLM
 
-DEFAULT_OPENROUTER_MODEL = "meta/muse-ember-1.1:free"
+DEFAULT_OPENROUTER_MODEL = "scaledown/toolcall:free"
 DEFAULT_MAX_TOOL_ROUNDS = 4
 
 

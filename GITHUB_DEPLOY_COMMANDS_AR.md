@@ -136,7 +136,7 @@ unset GEMINI_API_KEY
 اختر نموذج OpenRouter مجانيًا محددًا يدعم `tools` و`tool_choice`. لا تستخدم `openrouter/free` لاختبار الاستقرار لأنه يختار نموذجًا متغيرًا. المثال الموصى به بعد التحقق من توفره:
 
 ```bash
-read -rp 'أدخل اسم نموذج OpenRouter ثابت (مثال meta/muse-ember-1.1:free): ' MODEL_OPENROUTER
+read -rp 'أدخل اسم نموذج OpenRouter ثابت (مثال scaledown/toolcall:free): ' MODEL_OPENROUTER
 gh variable set MODEL_OPENROUTER --repo "$REPO" --body "$MODEL_OPENROUTER"
 unset MODEL_OPENROUTER
 
