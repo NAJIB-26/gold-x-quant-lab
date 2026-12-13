@@ -180,3 +180,25 @@ live orders.
 The Streamlit **Experimental Signals** tab displays these signals with a prominent
 research-only warning. It is intended for testing how agent proposals perform in
 paper execution, not for investment advice or live trading.
+
+
+## Agent experimental signal paper execution
+
+A validated `metrics.experimental_signal` can be converted to the same execution
+contract used by deterministic range policies. The adapter preserves
+`decision_source=agent_research_signal`, rejects signals that are not explicitly
+`paper_only=true` and `live_execution_allowed=false`, and never provides a live
+execution path.
+
+```bash
+python scripts/run_signal_paper_execution.py \
+  --signals artifacts/<run_id>/agent_trace.json \
+  --prices artifacts/input_data/XAU_USD.csv \
+  --output-json artifacts/<run_id>/paper/agent_signals.json \
+  --fee-rate 0.0005 \
+  --slippage-rate 0.0005
+```
+
+The output records the original signal, the converted decision, the paper trade,
+execution costs, exit reason, and source. Agent signals remain experimental
+research proposals; the deterministic gate decision is unchanged.

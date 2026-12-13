@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from decision_policy import RangeDecisionPolicy
+from decision_policy import RangeDecisionPolicy, decision_from_research_signal
 from paper_execution import execute_decision
 
 
@@ -63,6 +63,30 @@ class PaperExecutionTests(unittest.TestCase):
         trade = execute_decision(decision, record, self._prices([100, 99, 97, 94, 89, 88, 87]))
         self.assertEqual(trade.exit_reason, "take_profit")
         self.assertGreater(trade.net_return_pct, 0.0)
+
+    def test_agent_signal_is_executed_with_agent_source(self):
+        signal = {
+            "signal_id": "sig-agent", "signal_type": "experimental_decision",
+            "paper_only": True, "live_execution_allowed": False, "action": "BUY",
+            "horizon": "daily", "anchor_date": "2020-01-03", "anchor_price": 100.0,
+            "expected_range": {"low": 98.0, "high": 110.0}, "entry_price": 100.0,
+            "take_profit": 110.0, "stop_loss": 98.0, "policy_version": "agent_signal_v1",
+        }
+        decision, record = decision_from_research_signal(signal, horizon_bars=1)
+        trade = execute_decision(decision, record, self._prices([98, 99, 100, 111]))
+        self.assertEqual(decision.decision_source, "agent_research_signal")
+        self.assertEqual(trade.decision_source, "agent_research_signal")
+        self.assertEqual(trade.status, "EXECUTED")
+
+    def test_non_paper_signal_is_blocked_before_execution(self):
+        signal = {
+            "signal_id": "sig-live", "signal_type": "experimental_decision",
+            "paper_only": False, "live_execution_allowed": True, "action": "BUY",
+            "anchor_date": "2020-01-03", "anchor_price": 100.0,
+            "expected_range": {"low": 98.0, "high": 110.0},
+        }
+        with self.assertRaises(ValueError):
+            decision_from_research_signal(signal, horizon_bars=1)
 
 
 if __name__ == "__main__":

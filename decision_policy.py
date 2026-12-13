@@ -18,6 +18,7 @@ class Decision:
     entry_threshold: float | None
     take_profit: float | None
     stop_loss: float | None
+    decision_source: str = "deterministic_range_policy"
     policy_version: str = "range_policy_v1"
 
     def to_dict(self) -> dict[str, Any]:
@@ -62,4 +63,42 @@ class RangeDecisionPolicy:
             entry_threshold=entry_threshold,
             take_profit=take_profit,
             stop_loss=stop_loss,
+            decision_source="deterministic_range_policy",
         )
+
+
+def decision_from_research_signal(signal: dict[str, Any], horizon_bars: int) -> tuple[Decision, dict[str, Any]]:
+    """Convert a validated paper-only agent signal to the execution contract."""
+    if signal.get("paper_only") is not True or signal.get("live_execution_allowed") is not False:
+        raise ValueError("research signal is not paper-only")
+    if signal.get("signal_type") != "experimental_decision":
+        raise ValueError("unsupported research signal type")
+    expected = signal.get("expected_range", {})
+    if not isinstance(expected, dict) or expected.get("low") is None or expected.get("high") is None:
+        raise ValueError("research signal expected_range is incomplete")
+    action = str(signal.get("action", "NO_ACTION"))
+    direction = 1 if action == "BUY" else -1 if action == "SELL" else 0
+    low, high = float(expected["low"]), float(expected["high"])
+    anchor = float(signal["anchor_price"])
+    decision = Decision(
+        scenario_id=str(signal["signal_id"]),
+        decision_date=str(signal["anchor_date"]),
+        action=action,
+        direction=direction,
+        reference_price=anchor,
+        entry_threshold=(signal.get("entry_price") or anchor) if direction else None,
+        take_profit=signal.get("take_profit") or (high if direction == 1 else low if direction == -1 else None),
+        stop_loss=signal.get("stop_loss") or (low if direction == 1 else high if direction == -1 else None),
+        decision_source="agent_research_signal",
+        policy_version=str(signal.get("policy_version", "agent_signal_v1")),
+    )
+    record = {
+        "scenario_id": decision.scenario_id,
+        "anchor_date": signal["anchor_date"],
+        "anchor_price": anchor,
+        "horizon_bars": int(horizon_bars),
+        "low": low,
+        "high": high,
+        "scenario": "bullish" if direction == 1 else "bearish" if direction == -1 else "base",
+    }
+    return decision, record

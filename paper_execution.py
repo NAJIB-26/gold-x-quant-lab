@@ -25,6 +25,7 @@ class PaperTrade:
     slippage_pct: float
     net_return_pct: float | None
     exit_reason: str | None
+    decision_source: str
     policy_version: str
     execution_version: str = "paper_close_only_v1"
 
@@ -68,7 +69,7 @@ def execute_decision(
             direction=0, decision_date=decision.decision_date, entry_date=None, exit_date=None,
             entry_price=None, exit_price=None, gross_return_pct=None, fees_pct=0.0,
             slippage_pct=0.0, net_return_pct=0.0, exit_reason="policy_hold",
-            policy_version=decision.policy_version,
+            decision_source=decision.decision_source, policy_version=decision.policy_version,
         )
     if len(future) < 1:
         return PaperTrade(
@@ -76,7 +77,8 @@ def execute_decision(
             direction=decision.direction, decision_date=decision.decision_date, entry_date=None,
             exit_date=None, entry_price=None, exit_price=None, gross_return_pct=None,
             fees_pct=fee_rate * 200.0, slippage_pct=slippage_rate * 200.0,
-            net_return_pct=None, exit_reason=None, policy_version=decision.policy_version,
+            net_return_pct=None, exit_reason=None, decision_source=decision.decision_source,
+            policy_version=decision.policy_version,
         )
 
     entry_date = future.index[0]
@@ -112,5 +114,5 @@ def execute_decision(
         entry_price=entry, exit_price=exit_price, gross_return_pct=gross_return * 100.0,
         fees_pct=fees * 100.0, slippage_pct=slippage_rate * 2.0 * 100.0,
         net_return_pct=net_return * 100.0, exit_reason=reason,
-        policy_version=decision.policy_version,
+        decision_source=decision.decision_source, policy_version=decision.policy_version,
     )
