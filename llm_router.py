@@ -24,10 +24,17 @@ class Provider:
     default_model: str | None = None
     local: bool = False
     base_url_env: str | None = None
+    supports_tools: bool = False
 
 
 PROVIDERS = {
-    "gemini": Provider("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "GEMINI_API_KEY", "MODEL_GEMINI"),
+    "gemini": Provider(
+        "gemini",
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "GEMINI_API_KEY",
+        "MODEL_GEMINI",
+        supports_tools=True,
+    ),
     "groq": Provider("groq", "https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY", "MODEL_GROQ"),
     "openrouter": Provider(
         "openrouter",
@@ -35,6 +42,7 @@ PROVIDERS = {
         "OPENROUTER_API_KEY",
         "MODEL_OPENROUTER",
         default_model=DEFAULT_OPENROUTER_MODEL,
+        supports_tools=True,
     ),
     "cerebras": Provider("cerebras", "https://api.cerebras.ai/v1/chat/completions", "CEREBRAS_API_KEY", "MODEL_CEREBRAS"),
     "fcc": Provider(
@@ -206,10 +214,11 @@ class FallbackLLM(BaseLLM):
         return self.call(messages, tools, None, available_functions)
 
     def supports_function_calling(self) -> bool:
-        # OpenRouter exposes the standard OpenAI tool-call protocol. CrewAI's
-        # text-tool fallback lets models claim that data tools were used even
-        # when no tool call occurred, so use native calls for the default path.
-        return bool(self.providers) and self.providers[0].name == "openrouter"
+        # Gemini AI Studio and OpenRouter expose the OpenAI-compatible native
+        # tool-call protocol. CrewAI's text-tool fallback lets models claim that
+        # data tools were used even when no tool call occurred, so use native
+        # calls whenever the first configured provider advertises tool support.
+        return bool(self.providers) and self.providers[0].supports_tools
 
     def supports_stop_words(self) -> bool:
         return False

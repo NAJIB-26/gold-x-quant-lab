@@ -8,10 +8,11 @@ CrewAI sequential research workflow for an institutional-style, research-only XA
 2. Add these repository secrets:
    - `FRED_API_KEY`
    - `TWELVE_DATA_API_KEY`
-   - `OPENROUTER_API_KEY`
-3. Optionally add the repository variable `MODEL_OPENROUTER`. If omitted, the workflow uses OpenRouter's `openrouter/free` router. It selects an available free model, so rate limits and model quality may vary; set an explicit `:free` slug or a paid slug only when intentionally configured. `LLM_PROVIDER_ORDER` defaults to `openrouter`.
-4. Open **Actions → Gold X Quant Lab → Run workflow**, select `main`, and start the run. Pushes to `main` also start the workflow automatically.
-5. When the run finishes, download the `gold-x-quant-lab-report-*` artifact from its summary. It contains the run output and CIO report.
+   - At least one LLM key: `GEMINI_API_KEY` (Google AI Studio) or `OPENROUTER_API_KEY`
+3. Add `MODEL_GEMINI` as a repository variable when using Google AI Studio. The workflow discovers a compatible Gemini model when this variable is empty; set it explicitly for reproducibility (for example, `gemini-2.5-flash`). The default provider order is `gemini,openrouter`, so Gemini is used when both `GEMINI_API_KEY` and `MODEL_GEMINI` are available, with OpenRouter as fallback. Set `LLM_PROVIDER_ORDER` explicitly to change this policy.
+4. Optionally add the repository variable `MODEL_OPENROUTER`. If omitted, the OpenRouter fallback uses `openrouter/free`. It selects an available free model, so rate limits and model quality may vary; set an explicit `:free` slug or a paid slug only when intentionally configured.
+5. Open **Actions → Gold X Quant Lab → Run workflow**, select `main`, and start the run. Pushes to `main` also start the workflow automatically.
+6. When the run finishes, download the `gold-x-quant-lab-report-*` artifact from its summary. It contains the run output and CIO report.
 
 The workflow runs on GitHub-hosted `ubuntu-latest` with Python 3.11. It fails closed when data credentials or a configured LLM provider are unavailable; it does not create synthetic observations, approve production deployment, or place live orders.
 
@@ -37,13 +38,13 @@ python main.py
 
 Streamlit is an optional dashboard; GitHub Actions can run the report without it. Streamlit deployments can provide flat secrets such as `FRED_API_KEY`, `TWELVE_DATA_API_KEY`, and `OPENROUTER_API_KEY` in Streamlit secrets. The app loads those values for agent startup. `app.py` is the dashboard entrypoint.
 
-`llm_router.py` provides OpenRouter by default and uses `openrouter/free` when no model is specified. The free router can select among currently available free models and may be subject to tighter rate limits, changing availability, and variable output quality; it is suitable for research workflow experiments, not a quality guarantee. It retains optional ordered failover for other explicitly configured providers. Configure `LLM_PROVIDER_ORDER` and the corresponding `MODEL_*` values when needed. The router advances on quota exhaustion, rate limits, timeouts, and transient server errors. It does not retry fabricated data, and it stops with `RESOURCE_REQUEST` when no provider is configured.
+`llm_router.py` supports Google AI Studio Gemini through its OpenAI-compatible endpoint as well as OpenRouter. Gemini and OpenRouter advertise native tool calling; when either is first in `LLM_PROVIDER_ORDER`, CrewAI uses the native tool protocol instead of the text-tool fallback. Configure `LLM_PROVIDER_ORDER` and the corresponding `MODEL_*` values when needed. The router advances on quota exhaustion, rate limits, timeouts, and transient server errors. It does not retry fabricated data, and it stops with `RESOURCE_REQUEST` when no provider is configured.
 
 ## تشغيل الوكلاء على GitHub فقط
 
 التشغيل البحثي الكامل يتم عبر **GitHub Actions** على خادم `ubuntu-latest`، وليس على جهاز المستخدم. افتح تبويب **Actions**، اختر **Gold X Quant Lab**، ثم اضغط **Run workflow**. بعد انتهاء التشغيل حمّل ملف `gold-x-quant-lab-report-*` من قسم **Artifacts** لرؤية تقرير CIO.
 
-أضف مفاتيح البيانات ومزود النموذج في **Settings → Secrets and variables → Actions**. المفاتيح المطلوبة هي `FRED_API_KEY` و`TWELVE_DATA_API_KEY` و`OPENROUTER_API_KEY`. إذا لم تضف متغير `MODEL_OPENROUTER` فسيستخدم workflow الموجّه المجاني `openrouter/free`؛ وهذا لا يضمن نموذجًا ثابتًا أو حدًا ثابتًا للمعدل. عند الحاجة، ضع slug صريحًا مثل `google/gemini-2.0-flash-001` أو نسخة مجانية تنتهي بـ `:free` بعد التحقق من كتالوج OpenRouter. اضبط `LLM_PROVIDER_ORDER` على `openrouter,gemini`، واجعل `GEMINI_API_KEY` و`MODEL_GEMINI` احتياطياً اختيارياً. لا تحتاج إلى تثبيت Python أو CrewAI أو تشغيل `main.py` على جهازك.
+أضف مفاتيح البيانات ومزودي النموذج في **Settings → Secrets and variables → Actions**. المفاتيح المطلوبة هي `FRED_API_KEY` و`TWELVE_DATA_API_KEY`، ويمكن إضافة `GEMINI_API_KEY` من Google AI Studio و`OPENROUTER_API_KEY` كاحتياطي. الإعداد الافتراضي هو `LLM_PROVIDER_ORDER=gemini,openrouter`؛ ضع اسم نموذج Gemini الصريح في متغير `MODEL_GEMINI` مثل `gemini-2.5-flash` بعد التحقق من النماذج المتاحة لمفتاحك. إذا لم تضبط `MODEL_OPENROUTER` فسيستخدم OpenRouter `openrouter/free`. لا تحتاج إلى تثبيت Python أو CrewAI أو تشغيل `main.py` على جهازك.
 
 ### Streamlit Cloud secrets
 

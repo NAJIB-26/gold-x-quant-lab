@@ -24,8 +24,8 @@ jobs:
       CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
       FCC_API_KEY: ${{ secrets.FCC_API_KEY }}
 
-      # OpenRouter is the default provider; repository variables may override it explicitly.
-      LLM_PROVIDER_ORDER: ${{ vars.LLM_PROVIDER_ORDER || 'openrouter' }}
+      # Gemini AI Studio is preferred when configured; repository variables may override it.
+      LLM_PROVIDER_ORDER: ${{ vars.LLM_PROVIDER_ORDER || 'gemini,openrouter' }}
       MODEL_GEMINI: ${{ vars.MODEL_GEMINI }}
       MODEL_GROQ: ${{ vars.MODEL_GROQ }}
       LLM_MAX_INPUT_CHARS: ${{ vars.LLM_MAX_INPUT_CHARS || '24000' }}
