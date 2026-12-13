@@ -158,9 +158,46 @@ with signals_tab:
         "الإشارات المعروضة اقتراحات تجريبية وليست توصيات استثمارية."
     )
     trace = st.session_state.get("agent_trace")
+    st.subheader("Agent Thought Process — Auditable Summaries")
+    st.caption(
+        "يعرض هذا القسم ملخص التفكير القابل للتدقيق والأدلة والقرارات والتسليمات، "
+        "ولا يعرض السلسلة الداخلية السرية للنموذج."
+    )
+    trace_agents = (trace or {}).get("agents", [])
+    if not trace_agents:
+        st.info("لا يوجد أثر وكلاء محفوظ بعد. شغّل الوكلاء أولًا.")
+    else:
+        for agent_item in trace_agents:
+            label = f"{agent_item.get('stage')}. {agent_item.get('agent')} — {agent_item.get('decision')}"
+            with st.expander(label, expanded=False):
+                left, right = st.columns(2)
+                with left:
+                    st.markdown("**ملخص التحليل القابل للتدقيق**")
+                    st.write(agent_item.get("summary"))
+                    st.markdown("**الأدلة المستخدمة**")
+                    st.write(agent_item.get("evidence") or "لا توجد أدلة منظمة")
+                    st.markdown("**الأدوات المستخدمة**")
+                    st.write(agent_item.get("tools_used") or "لا توجد أدوات مسجلة")
+                    st.markdown("**المقاييس**")
+                    st.json(agent_item.get("metrics") or {})
+                with right:
+                    st.markdown("**القرار والحسم**")
+                    st.write({"decision": agent_item.get("decision"), "certainty": agent_item.get("certainty")})
+                    st.markdown("**نقص البيانات وطلبات الموارد**")
+                    st.write(agent_item.get("data_gaps") or "لا توجد طلبات موارد")
+                    st.markdown("**المخاطر وأسباب الحجب**")
+                    st.write(agent_item.get("blocking_reasons") or "لا توجد أسباب حجب")
+                    st.markdown("**التسليم التالي**")
+                    st.write({"handoff_to": agent_item.get("handoff_to"), "next_step": agent_item.get("next_step")})
+                if agent_item.get("experimental_signal"):
+                    st.markdown("**الإشارة البحثية المرتبطة**")
+                    st.json(agent_item["experimental_signal"])
+
+    st.divider()
+    st.subheader("Structured Experimental Signals")
     signals = [
         {"agent": item.get("agent"), **item["experimental_signal"]}
-        for item in (trace or {}).get("agents", [])
+        for item in trace_agents
         if item.get("experimental_signal")
     ]
     if not signals:
