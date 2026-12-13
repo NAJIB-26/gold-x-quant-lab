@@ -25,6 +25,10 @@ class ScenarioEvaluatorTests(unittest.TestCase):
         self.assertEqual(result["status"], "EVALUATED")
         self.assertEqual(result["historical_observations"], 259)
         self.assertIsNotNone(result["historical_coverage_pct"])
+        self.assertIn(result["anchor_trend_regime"], {"bullish", "bearish", "neutral"})
+        self.assertIn(result["anchor_volatility_regime"], {"low", "normal", "high"})
+        self.assertGreaterEqual(result["conditional_observations"], 1)
+        self.assertIn(result["conditional_status"], {"EVALUATED", "BLOCKED"})
 
     def test_old_as_of_gets_realized_check(self):
         scenarios = [{

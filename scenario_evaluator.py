@@ -28,6 +28,7 @@ HORIZON_BARS = {
     "12m": 252,
 }
 DEFAULT_MIN_OBSERVATIONS = 30
+STATE_LOOKBACK_BARS = 20
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,16 @@ class ScenarioEvaluation:
     historical_return_p95_pct: float | None
     implied_low_return_pct: float | None
     implied_high_return_pct: float | None
+    anchor_momentum_20d_pct: float | None
+    anchor_volatility_20d_ann_pct: float | None
+    anchor_trend_regime: str | None
+    anchor_volatility_regime: str | None
+    conditional_observations: int
+    conditional_coverage_pct: float | None
+    conditional_return_p05_pct: float | None
+    conditional_return_p50_pct: float | None
+    conditional_return_p95_pct: float | None
+    conditional_status: str
     realized_date: str | None
     realized_price: float | None
     realized_return_pct: float | None
@@ -114,6 +125,74 @@ def _historical_forward_returns(
     return returns
 
 
+def _market_state(prices: pd.Series, anchor_date: pd.Timestamp) -> dict[str, Any] | None:
+    """Describe market state using information available at anchor_date only."""
+    history = prices.loc[prices.index <= anchor_date]
+    momentum = history.pct_change(STATE_LOOKBACK_BARS).iloc[-1]
+    volatility = history.pct_change().rolling(STATE_LOOKBACK_BARS).std().iloc[-1]
+    if pd.isna(momentum) or pd.isna(volatility):
+        return None
+    volatility_ann = float(volatility * (252 ** 0.5))
+    historical_vol = (
+        history.pct_change().rolling(STATE_LOOKBACK_BARS).std() * (252 ** 0.5)
+    ).dropna()
+    if historical_vol.empty:
+        return None
+    low_cut = float(historical_vol.quantile(1 / 3))
+    high_cut = float(historical_vol.quantile(2 / 3))
+    vol_regime = (
+        "low" if volatility_ann <= low_cut
+        else "high" if volatility_ann >= high_cut
+        else "normal"
+    )
+    trend_regime = "bullish" if momentum > 0.02 else "bearish" if momentum < -0.02 else "neutral"
+    return {
+        "momentum": float(momentum),
+        "volatility_ann": volatility_ann,
+        "trend_regime": trend_regime,
+        "volatility_regime": vol_regime,
+    }
+
+
+def _market_state_frame(prices: pd.Series, anchor_date: pd.Timestamp) -> pd.DataFrame:
+    """Build point-in-time market states with vectorized rolling calculations."""
+    history = prices.loc[prices.index <= anchor_date]
+    momentum = history.pct_change(STATE_LOOKBACK_BARS)
+    volatility = history.pct_change().rolling(STATE_LOOKBACK_BARS).std() * (252 ** 0.5)
+    valid_vol = volatility.dropna()
+    if valid_vol.empty:
+        return pd.DataFrame(index=history.index)
+    low_cut = float(valid_vol.quantile(1 / 3))
+    high_cut = float(valid_vol.quantile(2 / 3))
+    result = pd.DataFrame({"momentum": momentum, "volatility_ann": volatility}).dropna()
+    result["trend_regime"] = result["momentum"].map(
+        lambda value: "bullish" if value > 0.02 else "bearish" if value < -0.02 else "neutral"
+    )
+    result["volatility_regime"] = result["volatility_ann"].map(
+        lambda value: "low" if value <= low_cut else "high" if value >= high_cut else "normal"
+    )
+    return result
+
+
+def _conditional_forward_returns(
+    prices: pd.Series,
+    bars: int,
+    anchor_date: pd.Timestamp,
+    target_state: dict[str, Any],
+    latest_anchor: pd.Timestamp | None,
+) -> pd.Series:
+    """Return forward returns from prior observations in the same market state."""
+    limit = latest_anchor or anchor_date
+    states = _market_state_frame(prices, limit)
+    returns = prices.shift(-bars).div(prices).sub(1.0).rename("forward_return")
+    frame = states.join(returns, how="inner")
+    matched = frame[
+        (frame["trend_regime"] == target_state["trend_regime"])
+        & (frame["volatility_regime"] == target_state["volatility_regime"])
+    ]
+    return matched["forward_return"].dropna()
+
+
 def evaluate_scenarios(
     prices: pd.DataFrame | pd.Series,
     scenarios: Iterable[dict[str, Any] | PriceScenario],
@@ -138,6 +217,11 @@ def evaluate_scenarios(
                 historical_return_p05_pct=None, historical_return_p50_pct=None,
                 historical_return_p95_pct=None, implied_low_return_pct=None,
                 implied_high_return_pct=None, realized_date=None, realized_price=None,
+                anchor_momentum_20d_pct=None, anchor_volatility_20d_ann_pct=None,
+                anchor_trend_regime=None, anchor_volatility_regime=None,
+                conditional_observations=0, conditional_coverage_pct=None,
+                conditional_return_p05_pct=None, conditional_return_p50_pct=None,
+                conditional_return_p95_pct=None, conditional_status="BLOCKED",
                 realized_return_pct=None, realized_in_range=None, status="BLOCKED",
                 blocking_reason="; ".join(validation_errors),
             ))
@@ -156,6 +240,14 @@ def evaluate_scenarios(
         # date may define the calibration distribution.
         forwards = _historical_forward_returns(
             series, bars, latest_anchor=anchor_date if raw_as_of else None
+        )
+        state = _market_state(series, anchor_date)
+        conditional = (
+            _conditional_forward_returns(
+                series, bars, anchor_date, state,
+                latest_anchor=anchor_date if raw_as_of else None,
+            )
+            if state is not None else pd.Series(dtype=float)
         )
         implied_low = scenario.low / anchor_price - 1.0
         implied_high = scenario.high / anchor_price - 1.0
@@ -185,6 +277,19 @@ def evaluate_scenarios(
             historical_return_p95_pct=round(float(forwards.quantile(0.95) * 100.0), 4) if observations else None,
             implied_low_return_pct=round(implied_low * 100.0, 4),
             implied_high_return_pct=round(implied_high * 100.0, 4),
+            anchor_momentum_20d_pct=round(state["momentum"] * 100.0, 4) if state else None,
+            anchor_volatility_20d_ann_pct=round(state["volatility_ann"] * 100.0, 4) if state else None,
+            anchor_trend_regime=state["trend_regime"] if state else None,
+            anchor_volatility_regime=state["volatility_regime"] if state else None,
+            conditional_observations=int(len(conditional)),
+            conditional_coverage_pct=(
+                round(float(conditional.between(implied_low, implied_high).mean() * 100.0), 4)
+                if len(conditional) else None
+            ),
+            conditional_return_p05_pct=(round(float(conditional.quantile(0.05) * 100.0), 4) if len(conditional) else None),
+            conditional_return_p50_pct=(round(float(conditional.quantile(0.50) * 100.0), 4) if len(conditional) else None),
+            conditional_return_p95_pct=(round(float(conditional.quantile(0.95) * 100.0), 4) if len(conditional) else None),
+            conditional_status="EVALUATED" if len(conditional) >= min_observations else "BLOCKED",
             realized_date=realized_date, realized_price=round(realized_price, 8) if realized_price is not None else None,
             realized_return_pct=round(realized_return * 100.0, 4) if realized_return is not None else None,
             realized_in_range=realized_in_range,
@@ -211,6 +316,11 @@ def _blocked(scenario: PriceScenario, reason: str) -> ScenarioEvaluation:
         historical_return_p05_pct=None, historical_return_p50_pct=None,
         historical_return_p95_pct=None, implied_low_return_pct=None,
         implied_high_return_pct=None, realized_date=None, realized_price=None,
+        anchor_momentum_20d_pct=None, anchor_volatility_20d_ann_pct=None,
+        anchor_trend_regime=None, anchor_volatility_regime=None,
+        conditional_observations=0, conditional_coverage_pct=None,
+        conditional_return_p05_pct=None, conditional_return_p50_pct=None,
+        conditional_return_p95_pct=None, conditional_status="BLOCKED",
         realized_return_pct=None, realized_in_range=None, status="BLOCKED",
         blocking_reason=reason,
     )

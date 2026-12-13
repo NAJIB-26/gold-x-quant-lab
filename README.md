@@ -93,3 +93,11 @@ forward returns, implied returns, and—when `as_of` is old enough—the realize
 outcome. Set `SCENARIO_FILE` in a full run to save the same JSON/CSV under that
 run's artifacts. These are calibration reports, not trading signals or an
 approval of the scenario.
+
+The report also performs conditional calibration. It classifies the anchor date
+using 20-session momentum (`bullish`, `neutral`, `bearish`) and annualized
+20-session realized volatility (`low`, `normal`, `high`, with one-third and
+two-thirds historical cutoffs). It then reports the same coverage and quantiles
+for historical observations in the matching state. `conditional_status` is
+`BLOCKED` when that state has fewer than `--min-observations`; the unconditional
+result must not be silently substituted for a conditional conclusion.
