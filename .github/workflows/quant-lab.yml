@@ -75,11 +75,13 @@ jobs:
                   for item in models:
                       methods = item.get("supportedGenerationMethods", [])
                       name = item.get("name", "").removeprefix("models/")
-                      if name and "generateContent" in methods and "2.5" not in name:
+                      if name and "generateContent" in methods:
                           candidates.append(name)
                   candidates.sort(
                       key=lambda name: (
-                          name != "gemini-3.5-flash-lite",
+                          name != "gemini-2.5-flash",
+                          "2.5" not in name,
+                          name.startswith("gemini-3"),
                           "flash" not in name.lower(),
                           len(name),
                       )
