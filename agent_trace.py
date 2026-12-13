@@ -1,0 +1,97 @@
+"""Auditable summaries of agent handoffs; never exposes private chain-of-thought."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+AGENT_ORDER = (
+    "Economist", "Data Engineer", "Quant Researcher", "Code Auditor",
+    "Professional Trader", "Risk Manager", "Devil's Advocate", "CIO",
+)
+NEXT_AGENT = dict(zip(AGENT_ORDER, (*AGENT_ORDER[1:], "Final deterministic orchestrator")))
+
+
+def _parse_payload(raw: str) -> dict[str, Any] | None:
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(raw):
+        if char != "{":
+            continue
+        try:
+            value, _ = decoder.raw_decode(raw[index:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
+
+
+def _tools(payload: dict[str, Any] | None, raw: str) -> list[str]:
+    tools: list[str] = []
+    for item in (payload or {}).get("evidence", []):
+        if isinstance(item, dict):
+            description = str(item.get("description", ""))
+            if item.get("type") in {"tool_result", "dataset"} or "tool" in description.lower():
+                tools.append(description)
+    for name in ("fetch_fred_series", "fetch_twelve_data_time_series", "validate_time_order_and_missingness", "audit_python_code", "check_trading_costs", "check_risk_gate"):
+        if name in raw and name not in tools:
+            tools.append(name)
+    return tools[:12]
+
+
+def _record(agent: str, raw: str, index: int) -> dict[str, Any]:
+    payload = _parse_payload(raw)
+    if payload:
+        status = str(payload.get("status", "UNSPECIFIED"))
+        summary = str(payload.get("summary", "No structured summary supplied."))
+        evidence = payload.get("evidence", [])
+        evidence_items = [
+            item.get("description", "") for item in evidence
+            if isinstance(item, dict) and item.get("description")
+        ]
+        resources = payload.get("resource_requests", [])
+        missing = [
+            {"resource": item.get("resource", "unknown"), "reason": item.get("reason", "")}
+            for item in resources if isinstance(item, dict)
+        ]
+        blockers = [str(item) for item in payload.get("blocking_reasons", [])]
+        decision = status
+        certainty = "high" if status == "PASS" and evidence_items else "blocked" if status in {"BLOCKED", "FAIL", "NO_GO"} else "review"
+        metrics = payload.get("metrics", {})
+        tools = _tools(payload, raw)
+    else:
+        clean = " ".join(raw.split())
+        summary = clean[:700] if clean else "No output was returned."
+        decision = "UNSTRUCTURED_OUTPUT"
+        certainty = "blocked"
+        evidence_items, missing, blockers, metrics = [], [], ["Output did not contain a valid structured object."], {}
+        tools = _tools(None, raw)
+    return {
+        "agent": agent,
+        "stage": index + 1,
+        "summary": summary,
+        "evidence": evidence_items[:12],
+        "decision": decision,
+        "certainty": certainty,
+        "tools_used": tools,
+        "data_gaps": missing,
+        "blocking_reasons": blockers[:12],
+        "metrics": metrics if isinstance(metrics, dict) else {},
+        "handoff_to": NEXT_AGENT[agent],
+        "next_step": f"Pass validated summary and unresolved requests to {NEXT_AGENT[agent]}." if NEXT_AGENT[agent] != "Final deterministic orchestrator" else "Compute the final decision from validated gate files.",
+    }
+
+
+def build_agent_trace(raw_outputs: list[str], run_id: str) -> dict[str, Any]:
+    records = []
+    for index, agent in enumerate(AGENT_ORDER):
+        raw = raw_outputs[index] if index < len(raw_outputs) else ""
+        records.append(_record(agent, raw, index))
+    return {
+        "trace_schema_version": "agent_trace_v1",
+        "run_id": run_id,
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "disclosure_note": "Summaries contain auditable outputs and handoffs, not private chain-of-thought.",
+        "fields": ["summary", "evidence", "decision", "certainty", "tools_used", "data_gaps", "blocking_reasons", "next_step"],
+        "agents": records,
+    }

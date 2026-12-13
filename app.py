@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import os
+import json
+from datetime import datetime, timezone
+from pathlib import Path
 
 import streamlit as st
 from crewai import Crew, Process
@@ -9,6 +12,7 @@ from dotenv import load_dotenv
 from streamlit.errors import StreamlitSecretNotFoundError
 
 from agents import build_agents
+from agent_trace import build_agent_trace
 from llm_router import configured_provider_names
 from runtime_config import load_runtime_secrets
 from tasks import build_tasks
@@ -35,6 +39,14 @@ load_runtime_secrets()
 
 st.title("Gold X Quant Lab")
 st.caption("Institutional-style, research-only XAU/USD quant workflow")
+
+if "agent_trace" not in st.session_state:
+    trace_paths = sorted(Path("artifacts").glob("*/agent_trace.json"), reverse=True)
+    if trace_paths:
+        try:
+            st.session_state["agent_trace"] = json.loads(trace_paths[0].read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pass
 
 missing_data = [
     name for name in ("FRED_API_KEY", "TWELVE_DATA_API_KEY") if not os.getenv(name)
@@ -85,6 +97,11 @@ if st.button("Run sequential quant crew", type="primary", disabled=not can_run):
                 memory=False,
             )
             result = crew.kickoff()
+            raw_outputs = [str(getattr(item, "raw", item)) for item in (getattr(result, "tasks_output", []) or [])]
+            st.session_state["agent_trace"] = build_agent_trace(
+                raw_outputs,
+                datetime.now(timezone.utc).strftime("streamlit-%Y%m%dT%H%M%SZ"),
+            )
             st.subheader("Final CIO report")
             st.code(str(result), language="text")
         except Exception as exc:
@@ -97,5 +114,54 @@ if st.button("Run sequential quant crew", type="primary", disabled=not can_run):
                     "or configure another valid provider and matching MODEL_* value."
                 )
             st.exception(exc)
+
+st.divider()
+trace_tab, collaboration_tab = st.tabs(["Agent audit trail", "Collaboration plan"])
+with trace_tab:
+    st.subheader("Agent decisions and handoffs")
+    st.caption(
+        "This tab shows concise, auditable summaries of outputs and handoffs; "
+        "it does not expose private chain-of-thought."
+    )
+    trace = st.session_state.get("agent_trace")
+    if not trace:
+        st.info("Run the crew to populate the agent audit trail.")
+    else:
+        agents_trace = trace.get("agents", [])
+        labels = [f"{item.get('stage')}. {item.get('agent')}" for item in agents_trace]
+        selected = st.selectbox("Agent", labels) if labels else None
+        item = agents_trace[labels.index(selected)] if selected else None
+        if item:
+            fields = [
+                ("ملخص التحليل", item.get("summary")),
+                ("الأدلة المستخدمة", item.get("evidence") or "لا توجد أدلة منظمة"),
+                ("القرار / الحالة", item.get("decision")),
+                ("درجة الحسم", item.get("certainty")),
+                ("الأدوات المستخدمة", item.get("tools_used") or "لا توجد أدوات مسجلة"),
+                ("نقص البيانات / طلبات الموارد", item.get("data_gaps") or "لا توجد طلبات موارد"),
+                ("أسباب الحجب أو المخاطر", item.get("blocking_reasons") or "لا توجد أسباب حجب مسجلة"),
+                ("التسليم والخطوة التالية", item.get("next_step")),
+            ]
+            for title, value in fields:
+                st.markdown(f"**{title}**")
+                st.write(value)
+            st.caption(f"التسليم إلى: {item.get('handoff_to')}")
+
+with collaboration_tab:
+    st.subheader("Structured collaboration contract")
+    st.markdown(
+        "1. **Economist** يحدد فرضيات قابلة للاختبار وشروط الفشل.  "
+        "\n2. **Data Engineer** يثبت المصدر والتاريخ والنقص قبل التحليل.  "
+        "\n3. **Quant Researcher** يحول الفرضية إلى تجربة قابلة لإعادة التشغيل.  "
+        "\n4. **Code Auditor** يفحص التسريب والتقسيم والمعالجة.  "
+        "\n5. **Trader** يختبر التنفيذ الورقي والتكاليف.  "
+        "\n6. **Risk Manager** يراجع السحب والمخاطر.  "
+        "\n7. **Devil's Advocate** يختبر الأزمات والحالات المضادة.  "
+        "\n8. **CIO** يلخص الأدلة، بينما يبقى القرار النهائي حتميًا من ملفات البوابات."
+    )
+    st.info(
+        "إذا طلب وكيل بيانات مفقودة، تنتقل كطلب مورد صريح إلى المرحلة التالية ولا "
+        "يُستبدل النقص بتخمين أو بيانات اصطناعية."
+    )
 
 st.caption("Research and paper-trading only. This app never places live orders.")

@@ -1,0 +1,29 @@
+import unittest
+
+from agent_trace import build_agent_trace
+
+
+class AgentTraceTests(unittest.TestCase):
+    def test_trace_contains_eight_agents_and_auditable_fields(self):
+        raw = [
+            '{"gate":"DATA_GATE","status":"BLOCKED","summary":"Missing FRED","metrics":{},"thresholds":{},"evidence":[],"blocking_reasons":["key missing"],"resource_requests":[{"resource":"FRED_API_KEY","reason":"fetch data","required_for":"DATA_GATE"}]}'
+        ]
+        trace = build_agent_trace(raw, "run-test")
+        self.assertEqual(len(trace["agents"]), 8)
+        first = trace["agents"][0]
+        for field in ("summary", "evidence", "decision", "certainty", "tools_used", "data_gaps", "blocking_reasons", "next_step"):
+            self.assertIn(field, first)
+        self.assertEqual(first["decision"], "BLOCKED")
+        self.assertEqual(first["data_gaps"][0]["resource"], "FRED_API_KEY")
+        self.assertNotIn("chain_of_thought", trace)
+
+    def test_unstructured_output_is_blocked_and_handed_off(self):
+        trace = build_agent_trace(["private-looking prose"], "run-test")
+        first = trace["agents"][0]
+        self.assertEqual(first["decision"], "UNSTRUCTURED_OUTPUT")
+        self.assertEqual(first["certainty"], "blocked")
+        self.assertEqual(first["handoff_to"], "Data Engineer")
+
+
+if __name__ == "__main__":
+    unittest.main()

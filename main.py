@@ -10,6 +10,7 @@ from crewai import Crew, Process
 from dotenv import load_dotenv
 
 from agents import build_agents
+from agent_trace import build_agent_trace
 from backtest import run_crisis_backtest_reports
 from gate_results import (
     Evidence,
@@ -48,6 +49,16 @@ def _artifact_paths(run_id: str) -> tuple[Path, Path]:
     return root / "gates", root / "run_manifest.json"
 
 
+def _write_agent_trace(run_id: str, raw_outputs: list[str]) -> Path:
+    path = Path("artifacts") / run_id / "agent_trace.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(build_agent_trace(raw_outputs, run_id), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
 def _save_blocked_run(run_id: str, reason: str, resource: str | None = None) -> int:
     gate_dir, manifest_path = _artifact_paths(run_id)
     gates: dict[str, dict] = {}
@@ -56,6 +67,7 @@ def _save_blocked_run(run_id: str, reason: str, resource: str | None = None) -> 
         save_gate_result(result, gate_dir)
         gates[gate] = result.to_dict()
     cio = calculate_cio_decision(gates)
+    trace_path = _write_agent_trace(run_id, [])
     save_gate_result(cio, gate_dir)
     paths = {gate: str(gate_dir / f"{gate.lower()}.json") for gate in (*REQUIRED_GATES, "CIO_GATE")}
     save_run_manifest(run_id, paths, cio, manifest_path)
@@ -66,6 +78,7 @@ def _save_blocked_run(run_id: str, reason: str, resource: str | None = None) -> 
         "summary": reason,
         "blocking_gates": REQUIRED_GATES,
         "manifest_path": str(manifest_path),
+        "agent_trace_path": str(trace_path),
     })
     print(f"RESOURCE_REQUEST: {reason}")
     print(f"Artifacts written to {manifest_path}")
@@ -165,6 +178,8 @@ def main() -> int:
         reason = f"Crew execution failed before reliable gate output: {type(exc).__name__}: {exc}"
         return _save_blocked_run(run_id, reason, resource="successful CrewAI execution")
 
+    agent_trace_path = _write_agent_trace(run_id, raw_outputs)
+
     backtest_paths = run_crisis_backtest_reports(
         "artifacts/input_data/XAU_USD.csv",
         Path("artifacts") / run_id / "backtest",
@@ -215,6 +230,7 @@ def main() -> int:
         "report_path": str(report_path),
         "crisis_backtest_paths": {name: str(path) for name, path in backtest_paths.items()},
         "scenario_evaluation_paths": {name: str(path) for name, path in scenario_paths.items()},
+        "agent_trace_path": str(agent_trace_path),
     })
 
     print("\n=== FINAL CIO DECISION ===\n")

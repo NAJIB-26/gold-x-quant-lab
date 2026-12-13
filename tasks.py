@@ -10,6 +10,12 @@ or prose outside JSON. Include schema_version='1.0', gate, status, generated_at_
 run_id, summary, metrics, thresholds, evidence, blocking_reasons, and resource_requests.
 A PASS requires measurable evidence. FAIL, BLOCKED, and NO_GO require blocking_reasons.
 Never invent observations, metrics, credentials, or performance.
+The summary is an auditable handoff for the next agent: state what was tested,
+what the evidence supports, what remains uncertain, and the exact next action.
+Evidence descriptions must identify the dataset, tool result, file, or metric;
+resource_requests must name the missing item, why it is needed, and which downstream
+stage is blocked. Do not expose private chain-of-thought; provide concise conclusions
+and evidence-backed reasons only.
 """
 
 
