@@ -42,6 +42,23 @@ def _blocked(path: Path, reason: str, **extra: Any) -> int:
     return 0
 
 
+def _http_reason(response: requests.Response, stage: str) -> tuple[str, dict[str, Any]]:
+    """Return bounded provider diagnostics without persisting headers or secrets."""
+    detail: dict[str, Any] = {"http_status": response.status_code}
+    try:
+        body = response.json()
+        error = body.get("error", body) if isinstance(body, dict) else body
+        if isinstance(error, dict):
+            for key in ("code", "type", "message"):
+                if error.get(key) is not None:
+                    detail[key] = str(error[key])[:500]
+        else:
+            detail["message"] = str(error)[:500]
+    except ValueError:
+        detail["message"] = response.text[:500].replace("\n", " ")
+    return f"{stage}_http_{response.status_code}", detail
+
+
 
 def _find_model(api_key: str, requested: str) -> tuple[dict[str, Any] | None, str | None]:
     if requested == "openrouter/free" or requested.startswith("~"):
@@ -116,7 +133,8 @@ def run(output: Path) -> int:
             timeout=60,
         )
         if first.status_code >= 400:
-            return _blocked(output, f"first_request_http_{first.status_code}")
+            reason, detail = _http_reason(first, "first_request")
+            return _blocked(output, reason, provider_error=detail)
         first_body = first.json()
         first_message = (first_body.get("choices") or [])[0]["message"]
         tool_calls = first_message.get("tool_calls") or []
@@ -152,7 +170,8 @@ def run(output: Path) -> int:
             timeout=60,
         )
         if second.status_code >= 400:
-            return _blocked(output, f"second_request_http_{second.status_code}")
+            reason, detail = _http_reason(second, "second_request")
+            return _blocked(output, reason, provider_error=detail)
         second_body = second.json()
         second_message = (second_body.get("choices") or [])[0]["message"]
         content = second_message.get("content")
