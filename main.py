@@ -23,6 +23,7 @@ from gate_results import (
 )
 from llm_router import configured_provider_names
 from runtime_config import load_runtime_secrets
+from storage import QuantLabArchive
 from tasks import build_tasks
 
 
@@ -57,6 +58,14 @@ def _save_blocked_run(run_id: str, reason: str, resource: str | None = None) -> 
     save_gate_result(cio, gate_dir)
     paths = {gate: str(gate_dir / f"{gate.lower()}.json") for gate in (*REQUIRED_GATES, "CIO_GATE")}
     save_run_manifest(run_id, paths, cio, manifest_path)
+    QuantLabArchive().save_run(run_id, {
+        "hypothesis": os.getenv("RESEARCH_HYPOTHESIS", "XAU/USD research run"),
+        "decision": cio.status,
+        "overall_status": cio.status,
+        "summary": reason,
+        "blocking_gates": REQUIRED_GATES,
+        "manifest_path": str(manifest_path),
+    })
     print(f"RESOURCE_REQUEST: {reason}")
     print(f"Artifacts written to {manifest_path}")
     return 2
@@ -125,6 +134,9 @@ def main() -> int:
     load_dotenv()
     load_runtime_secrets()
     run_id = _run_id()
+    hypothesis = os.getenv("RESEARCH_HYPOTHESIS", "XAU/USD research run")
+    archive = QuantLabArchive()
+    memory_context = archive.get_previous_experiences(hypothesis.split(), limit=20)
     missing_data = [name for name in REQUIRED_DATA_ENV if not os.getenv(name)]
     providers = configured_provider_names()
     if missing_data or not providers:
@@ -135,7 +147,7 @@ def main() -> int:
     gate_dir, manifest_path = _artifact_paths(run_id)
     try:
         agents = build_agents()
-        tasks = build_tasks(agents)
+        tasks = build_tasks(agents, memory_context=memory_context)
         crew = Crew(
             agents=list(agents.values()),
             tasks=tasks,
@@ -172,6 +184,17 @@ def main() -> int:
     }
     save_run_manifest(run_id, gate_paths, cio, manifest_path)
     report_path = _write_final_report(run_id, cio, manifest_path, backtest_paths)
+    archive.save_run(run_id, {
+        "hypothesis": hypothesis,
+        "decision": cio.status,
+        "overall_status": cio.status,
+        "summary": cio.summary,
+        "blocking_gates": cio.blocking_reasons,
+        "memory_context_count": len(memory_context),
+        "manifest_path": str(manifest_path),
+        "report_path": str(report_path),
+        "crisis_backtest_paths": {name: str(path) for name, path in backtest_paths.items()},
+    })
 
     print("\n=== FINAL CIO DECISION ===\n")
     print(json.dumps(cio.to_dict(), ensure_ascii=False, indent=2))

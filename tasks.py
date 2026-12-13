@@ -13,15 +13,26 @@ Never invent observations, metrics, credentials, or performance.
 """
 
 
-def build_tasks(a: dict):
+def build_tasks(a: dict, memory_context: list[dict] | None = None):
+    memory_context = memory_context or []
+    memory_text = (
+        "No matching archived research runs were found."
+        if not memory_context else str(memory_context)
+    )
     # The stress gate explicitly tests the 2008 crisis when that period is
     # available, so the shared fetch window must include it.
     start_date = "2008-01-01"
     end_date = date.today().isoformat()
     t_econ = Task(
-        description="""Propose 3-5 falsifiable macroeconomic hypotheses for XAU/USD using rates,
+        description=f"""Propose 3-5 falsifiable macroeconomic hypotheses for XAU/USD using rates,
 inflation, real yields, and the yield curve. Define each target, horizon, expected sign,
-and failure condition. Request missing resources explicitly.""",
+and failure condition. Request missing resources explicitly.
+
+Historical archive context is research memory only; do not treat it as validated
+performance, a forecast, or a gate result. Do not repeat a failed hypothesis unless
+the changed variables and the reason for retesting are explicit.
+Archived context:
+{memory_text}""",
         expected_output="A hypothesis register for downstream research; no gate JSON is required for this task.",
         agent=a["economist"],
     )

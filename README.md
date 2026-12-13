@@ -59,3 +59,17 @@ FCC_API_KEY=
 Use the exact model ID returned by FCC's `/v1/models` endpoint. If FCC Proxy Authentication is enabled, set `FCC_API_KEY` to its bearer token; otherwise leave it empty. The shared LLM router supplies this provider to every CrewAI agent. FCC must be reachable from the same runtime as the app; the default loopback URL is for local use and is not reachable from GitHub-hosted runners or Streamlit Cloud. For hosted runs, configure `FCC_BASE_URL` to a trusted, securely reachable FCC endpoint and store its token as a secret. Do not expose an unauthenticated FCC server to the public internet.
 
 The CIO can approve only after the audit, trading, risk, and stress gates pass.
+
+## Research archive and scenario records
+
+Each run now writes a compact, atomically saved summary under
+`artifacts/runs/<run_id>/result.json`. The archive can be searched through
+`storage.py` and is supplied to the economist as historical research context.
+Archive context is advisory only: it cannot change a gate result and it is not
+treated as validated performance or a trading signal.
+
+`scenarios.py` provides validation for range-based research scenarios. A
+scenario must include a horizon, low/high bounds, rationale, and evidence. The
+`validated` flag is deliberately rejected by this layer; validated forecasts
+must come from a deterministic evaluator and an auditable backtest, not from an
+LLM narrative.
