@@ -82,7 +82,10 @@ def _save_blocked_run(run_id: str, reason: str, resource: str | None = None) -> 
     })
     print(f"RESOURCE_REQUEST: {reason}")
     print(f"Artifacts written to {manifest_path}")
-    return 2
+    # A blocked research run is an auditable NO_GO, not a malformed run.
+    # Keep CI green so the manifest, gates, and resource request are published;
+    # structural artifact/test failures remain non-zero in their own steps.
+    return 0
 
 
 def _raw_task_outputs(result: object) -> list[str]:

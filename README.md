@@ -15,6 +15,12 @@ CrewAI sequential research workflow for an institutional-style, research-only XA
 
 The workflow runs on GitHub-hosted `ubuntu-latest` with Python 3.11. It fails closed when data credentials or a configured LLM provider are unavailable; it does not create synthetic observations, approve production deployment, or place live orders.
 
+If a configured LLM provider returns a quota or billing response such as HTTP
+402, the run is recorded as an auditable `NO_GO` with a `RESOURCE_REQUEST` and
+published artifacts. This expected blocked research state no longer makes the
+workflow itself fail; malformed gate artifacts and failed tests remain hard
+failures.
+
 ## Optional local development
 
 Local execution is not required to run the quant lab. If developing locally, install the dependencies and provide credentials through `.env`:
