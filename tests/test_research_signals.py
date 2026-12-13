@@ -1,6 +1,6 @@
 import unittest
 
-from research_signals import ResearchSignal, extract_signal_from_payload, signal_from_payload
+from research_signals import NoActionDecision, PartialSignalCandidate, ResearchSignal, SignalCandidate, extract_signal_from_payload, signal_from_payload
 
 
 class ResearchSignalTests(unittest.TestCase):
@@ -57,6 +57,8 @@ class ResearchSignalTests(unittest.TestCase):
         self.assertEqual(result.mode, "fallback")
         self.assertEqual(result.source_path, "signal")
         self.assertTrue(result.paper_execution_allowed)
+        self.assertIsInstance(result.candidate, SignalCandidate)
+        self.assertNotIsInstance(result.candidate, PartialSignalCandidate)
 
     def test_partial_candidate_is_diagnostic_only(self):
         payload = {"action": "BUY", "expected_range": {"low": 101.0, "high": 110.0}}
@@ -64,6 +66,8 @@ class ResearchSignalTests(unittest.TestCase):
         self.assertEqual(result.status, "partial")
         self.assertFalse(result.paper_execution_allowed)
         self.assertIn("anchor_price", result.missing_required_fields)
+        self.assertIsInstance(result.candidate, PartialSignalCandidate)
+        self.assertFalse(result.to_dict()["candidate"]["paper_execution_allowed"])
         self.assertIsNone(signal_from_payload(payload, run_id="r", agent="Quant Researcher", created_at_utc="2026-01-01T00:00:00+00:00"))
 
     def test_no_action_without_price_range_is_not_a_signal(self):
@@ -71,8 +75,9 @@ class ResearchSignalTests(unittest.TestCase):
             {"action": "NO_ACTION", "summary": "No supported view"},
             run_id="r", agent="CIO", created_at_utc="2026-01-01T00:00:00+00:00",
         )
-        self.assertEqual(result.status, "partial")
+        self.assertEqual(result.status, "no_action")
         self.assertFalse(result.paper_execution_allowed)
+        self.assertIsInstance(result.candidate, NoActionDecision)
 
     def test_no_signal_is_distinguished_from_partial(self):
         result = extract_signal_from_payload(

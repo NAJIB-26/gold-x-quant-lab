@@ -87,6 +87,50 @@ class ResearchSignal:
 
 
 @dataclass(frozen=True)
+class SignalCandidate:
+    """Normalized candidate before strict ResearchSignal validation."""
+
+    payload: dict[str, Any]
+    source_path: str | None
+    mode: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return dict(self.payload)
+
+
+@dataclass(frozen=True)
+class PartialSignalCandidate(SignalCandidate):
+    """Diagnostic-only candidate; it is never eligible for paper execution."""
+
+    missing_required_fields: list[str]
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = dict(self.payload)
+        payload["missing_required_fields"] = list(self.missing_required_fields)
+        payload["paper_execution_allowed"] = False
+        return payload
+
+
+@dataclass(frozen=True)
+class NoActionDecision:
+    """A non-trading decision note, intentionally not a ResearchSignal."""
+
+    reason: str
+    source_path: str | None
+    mode: str
+    paper_execution_allowed: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "action": "NO_ACTION",
+            "reason": self.reason,
+            "source_path": self.source_path,
+            "mode": self.mode,
+            "paper_execution_allowed": False,
+        }
+
+
+@dataclass(frozen=True)
 class SignalExtractionResult:
     """Audit result for extraction; partial candidates are never paper-eligible."""
 
@@ -94,7 +138,7 @@ class SignalExtractionResult:
     mode: str
     source_path: str | None
     signal: ResearchSignal | None
-    candidate: dict[str, Any] | None
+    candidate: SignalCandidate | NoActionDecision | None
     validation_errors: list[str]
     missing_required_fields: list[str]
     paper_execution_allowed: bool
@@ -105,7 +149,7 @@ class SignalExtractionResult:
             "status": self.status,
             "mode": self.mode,
             "source_path": self.source_path,
-            "candidate": self.candidate,
+            "candidate": self.candidate.to_dict() if self.candidate else None,
             "validation_errors": self.validation_errors,
             "missing_required_fields": self.missing_required_fields,
             "paper_execution_allowed": self.paper_execution_allowed,
@@ -181,21 +225,28 @@ def extract_signal_from_payload(payload: dict[str, Any], *, run_id: str, agent: 
     if raw is None:
         candidate = _partial_candidate(payload) if isinstance(payload, dict) else None
         if candidate:
-            return SignalExtractionResult("partial", "partial", None, None, candidate, [], _missing_fields(candidate), False, "signal fields were found but no complete signal object was supplied")
+            missing = _missing_fields(candidate)
+            if candidate.get("action") == "NO_ACTION":
+                decision = NoActionDecision("agent explicitly supplied NO_ACTION without a complete tradable range", None, "partial")
+                return SignalExtractionResult("no_action", "partial", None, None, decision, [], missing, False, decision.reason)
+            return SignalExtractionResult("partial", "partial", None, None, PartialSignalCandidate(candidate, None, "partial", missing), [], missing, False, "signal fields were found but no complete signal object was supplied")
         return SignalExtractionResult("no_signal", "none", None, None, None, [], [], False, "no supported signal structure found")
 
     source_path, candidate, mode = raw
     missing = _missing_fields(candidate)
     if missing:
-        return SignalExtractionResult("partial", mode, source_path, None, candidate, [], missing, False, "required signal fields are missing")
+        if candidate.get("action") == "NO_ACTION":
+            decision = NoActionDecision("agent explicitly supplied NO_ACTION without a complete tradable range", source_path, mode)
+            return SignalExtractionResult("no_action", mode, source_path, None, decision, [], missing, False, decision.reason)
+        return SignalExtractionResult("partial", mode, source_path, None, PartialSignalCandidate(candidate, source_path, mode, missing), [], missing, False, "required signal fields are missing")
     try:
         signal = _build_signal(candidate, run_id=run_id, agent=agent, created_at_utc=created_at_utc)
         errors = signal.validate()
     except (TypeError, AttributeError) as exc:
-        return SignalExtractionResult("rejected", mode, source_path, None, candidate, [str(exc)], [], False, "signal could not be normalized")
+        return SignalExtractionResult("rejected", mode, source_path, None, SignalCandidate(candidate, source_path, mode), [str(exc)], [], False, "signal could not be normalized")
     if errors:
-        return SignalExtractionResult("rejected", mode, source_path, None, candidate, errors, [], False, "complete candidate failed strict validation")
-    return SignalExtractionResult("success", mode, source_path, signal, candidate, [], [], True, "validated canonical or fallback signal")
+        return SignalExtractionResult("rejected", mode, source_path, None, SignalCandidate(candidate, source_path, mode), errors, [], False, "complete candidate failed strict validation")
+    return SignalExtractionResult("success", mode, source_path, signal, SignalCandidate(candidate, source_path, mode), [], [], True, "validated canonical or fallback signal")
 
 
 def signal_from_payload(payload: dict[str, Any], *, run_id: str, agent: str, created_at_utc: str) -> ResearchSignal | None:

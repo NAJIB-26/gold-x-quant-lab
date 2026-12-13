@@ -184,11 +184,11 @@ with signals_tab:
         "ولا يعرض السلسلة الداخلية السرية للنموذج."
     )
     trace_agents = (trace or {}).get("agents", [])
-    extraction_counts = {status: sum(1 for item in trace_agents if (item.get("signal_extraction") or {}).get("status") == status) for status in ("success", "partial", "rejected", "no_signal")}
+    extraction_counts = {status: sum(1 for item in trace_agents if (item.get("signal_extraction") or {}).get("status") == status) for status in ("success", "partial", "rejected", "no_action", "no_signal")}
     st.caption(
         "استخراج الإشارات: "
         f"صالحة {extraction_counts['success']} | جزئية {extraction_counts['partial']} | "
-        f"مرفوضة {extraction_counts['rejected']} | بلا إشارة {extraction_counts['no_signal']}"
+        f"مرفوضة {extraction_counts['rejected']} | NO_ACTION {extraction_counts['no_action']} | بلا إشارة {extraction_counts['no_signal']}"
     )
     if not trace_agents:
         st.info("لا يوجد أثر وكلاء محفوظ بعد. شغّل الوكلاء أولًا.")
