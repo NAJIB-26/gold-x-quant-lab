@@ -22,6 +22,10 @@ from runtime_config import load_runtime_secrets
 from tasks import build_tasks
 
 
+PROJECT_ROOT = Path(__file__).resolve().parent
+ARTIFACTS_ROOT = Path(os.getenv("GOLD_X_QUANT_ARTIFACTS_ROOT", PROJECT_ROOT / "artifacts"))
+
+
 def load_streamlit_secrets() -> None:
     try:
         secrets = st.secrets
@@ -34,7 +38,7 @@ def load_streamlit_secrets() -> None:
 
 
 def latest_monitoring_report() -> dict | None:
-    reports = sorted(Path("artifacts/monitoring").glob("**/daily_report.json"), reverse=True)
+    reports = sorted((ARTIFACTS_ROOT / "monitoring").glob("**/daily_report.json"), reverse=True)
     if not reports:
         return None
     try:
@@ -46,12 +50,12 @@ def latest_monitoring_report() -> dict | None:
 def run_safe_monitoring_snapshot() -> tuple[int, str, str]:
     """Run only the deterministic monitoring builder; never runs CrewAI or trading."""
     run_id = "operator_" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    output_root = Path("artifacts/monitoring/operator_runs") / run_id
+    output_root = ARTIFACTS_ROOT / "monitoring/operator_runs" / run_id
     command = [
         sys.executable,
-        "scripts/run_monitoring_snapshot.py",
+        str(PROJECT_ROOT / "scripts/run_monitoring_snapshot.py"),
         "--artifacts-root",
-        "artifacts",
+        str(ARTIFACTS_ROOT),
         "--run-id",
         run_id,
         "--output",
@@ -60,6 +64,7 @@ def run_safe_monitoring_snapshot() -> tuple[int, str, str]:
     try:
         completed = subprocess.run(
             command,
+            cwd=PROJECT_ROOT,
             capture_output=True,
             text=True,
             timeout=120,
@@ -103,7 +108,7 @@ st.warning(
 )
 
 if "agent_trace" not in st.session_state:
-    trace_paths = sorted(Path("artifacts").glob("*/agent_trace.json"), reverse=True)
+    trace_paths = sorted(ARTIFACTS_ROOT.glob("*/agent_trace.json"), reverse=True)
     if trace_paths:
         try:
             st.session_state["agent_trace"] = json.loads(trace_paths[0].read_text(encoding="utf-8"))
