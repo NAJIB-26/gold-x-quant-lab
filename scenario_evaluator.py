@@ -99,6 +99,7 @@ def _scenario_from_mapping(item: dict[str, Any]) -> PriceScenario:
     # Scenario files may omit validated because the evaluator owns this rule.
     normalized = dict(item)
     normalized.pop("as_of", None)
+    normalized.pop("nominal_coverage", None)
     normalized.setdefault("validated", False)
     return PriceScenario(**normalized)
 

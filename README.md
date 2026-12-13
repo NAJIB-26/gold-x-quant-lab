@@ -101,3 +101,39 @@ two-thirds historical cutoffs). It then reports the same coverage and quantiles
 for historical observations in the matching state. `conditional_status` is
 `BLOCKED` when that state has fewer than `--min-observations`; the unconditional
 result must not be silently substituted for a conditional conclusion.
+
+## Probabilistic scenario measurement (experimental)
+
+The repository now includes an append-only scenario registry and a deterministic
+outcome resolver. The measurement contract is documented in
+`docs/scenario_measurement_spec.md`. The registry preserves the scenario as it
+was issued, while outcomes are calculated later from data after the anchor date.
+This separation is intentional: future prices may resolve a scenario but must
+never alter the information available when it was issued.
+
+Example workflow:
+
+```bash
+python scripts/evaluate_scenarios.py \
+  --prices artifacts/input_data/XAU_USD.csv \
+  --scenarios scenarios.json \
+  --output-json artifacts/evaluation.json
+
+python scripts/register_scenarios.py \
+  --evaluation-json artifacts/evaluation.json \
+  --scenarios-json scenarios.json \
+  --run-id run_001 \
+  --registry artifacts/scenarios/registry.jsonl
+
+python scripts/resolve_scenarios.py \
+  --prices artifacts/input_data/XAU_USD.csv \
+  --registry artifacts/scenarios/registry.jsonl \
+  --outcomes artifacts/scenarios/outcomes.jsonl
+```
+
+Resolved outcomes include endpoint, path, and envelope hit measures, return-
+based and price-based interval scores, range width, and midpoint error. Aggregate
+binary metrics include 95% Wilson intervals and a sample-reliability state. These
+outputs are experimental calibration evidence, not guarantees or live trading
+signals. Paper decision policies will remain a separate layer from forecast
+measurement.
