@@ -228,3 +228,14 @@ python scripts/run_paper_execution_engine.py \
 The command writes the run result, deterministic metrics, and an append-only
 `events.jsonl` ledger. It is paper-only and always reports
 `live_execution_allowed=false`.
+
+## Risk monitoring and paper capital — phase 4 design
+
+Phase 4 adds a deterministic risk and hypothetical capital layer above the
+paper execution engine. Its design is documented in
+[`docs/paper_risk_capital_phase4_design.md`](docs/paper_risk_capital_phase4_design.md).
+The decision and capital snapshot contracts are defined in
+[`schemas/paper_risk_decision.schema.json`](schemas/paper_risk_decision.schema.json)
+and [`schemas/paper_capital_snapshot.schema.json`](schemas/paper_capital_snapshot.schema.json).
+This layer is paper-only, fails closed on missing risk inputs, and cannot change
+the official deterministic CIO gate or submit live orders.

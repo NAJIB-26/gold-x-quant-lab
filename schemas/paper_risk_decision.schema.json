@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gold-x-quant-lab.local/schemas/paper_risk_decision.schema.json",
+  "title": "Paper Risk Capital Decision",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "decision_id",
+    "run_id",
+    "signal_id",
+    "status",
+    "direction",
+    "quantity",
+    "planned_risk_amount",
+    "planned_risk_pct",
+    "exposure_after",
+    "limits_checked",
+    "risk_config_hash",
+    "paper_only",
+    "live_execution_allowed"
+  ],
+  "properties": {
+    "decision_id": {"type": "string", "minLength": 1},
+    "run_id": {"type": "string", "minLength": 1},
+    "signal_id": {"type": "string", "minLength": 1},
+    "status": {"enum": ["PENDING_VALIDATION", "APPROVED_FOR_PAPER", "REJECTED_LIMIT", "BLOCKED_DATA", "HALTED_DRAWDOWN", "HALTED_DAILY_LOSS", "CLOSED"]},
+    "direction": {"enum": [-1, 0, 1]},
+    "quantity": {"type": "number", "minimum": 0},
+    "planned_risk_amount": {"type": "number", "minimum": 0},
+    "planned_risk_pct": {"type": "number", "minimum": 0},
+    "exposure_after": {"type": "number", "minimum": 0},
+    "limits_checked": {"type": "object", "additionalProperties": {"type": "object"}},
+    "blocking_reasons": {"type": "array", "items": {"type": "string"}},
+    "risk_config_hash": {"type": "string", "minLength": 1},
+    "capital_snapshot_id": {"type": "string", "minLength": 1},
+    "paper_only": {"const": true},
+    "live_execution_allowed": {"const": false}
+  }
+}
