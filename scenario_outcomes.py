@@ -57,6 +57,12 @@ def resolve_record(record: dict[str, Any], price_data: pd.DataFrame, *, alpha: f
     future_min, future_max = float(future.min()), float(future.max())
     outcome = {
         "scenario_id": record["scenario_id"],
+        "run_id": record.get("run_id"),
+        "horizon": record.get("horizon"),
+        "scenario": record.get("scenario"),
+        "anchor_date": record.get("anchor_date"),
+        "trend_regime": record.get("trend_regime"),
+        "volatility_regime": record.get("volatility_regime"),
         "status": "RESOLVED",
         "resolution_date": endpoint_date.date().isoformat(),
         "endpoint_price": endpoint,

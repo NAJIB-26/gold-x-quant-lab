@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from scenario_metrics import aggregate_outcomes, binary_metric, wilson_interval
+from scenario_metrics import aggregate_outcomes, binary_metric, grouped_metrics, wilson_interval
 from scenario_outcomes import resolve_record
 from scenario_registry import ScenarioRegistry, make_record
 
@@ -83,6 +83,9 @@ class ProbabilisticPipelineTests(unittest.TestCase):
         aggregate = aggregate_outcomes([resolve_record(self._record(), self._prices())])
         self.assertIn("wilson_lower", aggregate["endpoint_hit"])
         self.assertEqual(aggregate["resolved_observations"], 1)
+        groups = grouped_metrics([resolve_record(self._record(), self._prices())])
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["horizon"], "daily")
 
 
 if __name__ == "__main__":

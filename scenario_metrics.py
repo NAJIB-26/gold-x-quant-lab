@@ -63,3 +63,22 @@ def aggregate_outcomes(outcomes: Iterable[dict[str, Any]]) -> dict[str, Any]:
             "metric_version": "measurement_v1",
         }
     return result
+
+
+def grouped_metrics(
+    outcomes: Iterable[dict[str, Any]],
+    dimensions: tuple[str, ...] = ("horizon", "scenario", "trend_regime", "volatility_regime"),
+) -> list[dict[str, Any]]:
+    """Aggregate resolved outcomes by explicit, auditable dimensions."""
+    groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+    for item in outcomes:
+        if item.get("status") != "RESOLVED":
+            continue
+        key = tuple(item.get(dimension) for dimension in dimensions)
+        groups.setdefault(key, []).append(item)
+    rows: list[dict[str, Any]] = []
+    for key in sorted(groups, key=lambda value: tuple("" if item is None else str(item) for item in value)):
+        row = {dimension: value for dimension, value in zip(dimensions, key)}
+        row.update(aggregate_outcomes(groups[key]))
+        rows.append(row)
+    return rows
