@@ -61,8 +61,7 @@ def _http_reason(response: requests.Response, stage: str) -> tuple[str, dict[str
 
 
 def _find_model(api_key: str, requested: str) -> tuple[dict[str, Any] | None, str | None]:
-    if requested == "openrouter/free" or requested.startswith("~"):
-        return None, None
+    auto = not requested or requested.lower() in {"auto", "free", "openrouter/free"}
     try:
         response = requests.get(
             "https://openrouter.ai/api/v1/models",
@@ -71,10 +70,20 @@ def _find_model(api_key: str, requested: str) -> tuple[dict[str, Any] | None, st
         )
         if response.status_code >= 400:
             return None, f"catalog_http_{response.status_code}"
-        for item in response.json().get("data", []):
-            if item.get("id") == requested:
+        items = response.json().get("data", [])
+        for item in items:
+            if auto:
+                pricing = item.get("pricing") or {}
+                supported = set(item.get("supported_parameters") or [])
+                try:
+                    is_free = float(pricing.get("prompt", 1)) == 0 and float(pricing.get("completion", 1)) == 0
+                except (TypeError, ValueError):
+                    is_free = False
+                if is_free and {"tools", "tool_choice"} & supported:
+                    return item, None
+            elif item.get("id") == requested:
                 return item, None
-        return None, "model_not_found"
+        return None, "free_tool_model_not_found" if auto else "model_not_found"
     except (requests.RequestException, ValueError, TypeError) as exc:
         return None, f"catalog_error:{type(exc).__name__}"
 
@@ -82,7 +91,7 @@ def _find_model(api_key: str, requested: str) -> tuple[dict[str, Any] | None, st
 
 def run(output: Path) -> int:
     key = os.getenv("OPENROUTER_API_KEY", "").strip()
-    model = os.getenv("MODEL_OPENROUTER", "google/gemma-4-31b-it:free").strip()
+    model = os.getenv("MODEL_OPENROUTER", "auto").strip()
     order = os.getenv("LLM_PROVIDER_ORDER", "openrouter").split(",")
     if not key:
         return _blocked(output, "OPENROUTER_API_KEY is not configured")
@@ -92,6 +101,8 @@ def run(output: Path) -> int:
     model_metadata, catalog_error = _find_model(key, model)
     if catalog_error:
         return _blocked(output, catalog_error)
+    if model_metadata is not None and model.lower() in {"auto", "free", "openrouter/free"}:
+        model = str(model_metadata["id"])
     if model_metadata is not None:
         supported = set(model_metadata.get("supported_parameters") or [])
         required = {"tools", "tool_choice"}

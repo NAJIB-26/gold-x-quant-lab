@@ -132,7 +132,7 @@ if "control_config" not in st.session_state:
     }.get(default_provider)
     st.session_state["control_config"] = ControlConfig(
         provider_order=default_provider,
-        model=os.getenv(default_model_env, "google/gemma-4-31b-it:free") if default_model_env else "google/gemma-4-31b-it:free",
+        model=os.getenv(default_model_env, "auto") if default_model_env else "auto",
     )
 
 left, right = st.columns(2)

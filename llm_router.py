@@ -14,8 +14,10 @@ from typing import Any, Dict, List, Optional, Union
 import requests
 from crewai import BaseLLM
 
-DEFAULT_OPENROUTER_MODEL = "google/gemma-4-31b-it:free"
+DEFAULT_OPENROUTER_MODEL = "auto"
+OPENROUTER_MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
 DEFAULT_MAX_TOOL_ROUNDS = 4
+DEFAULT_MAX_FREE_MODELS = 5
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,66 @@ def _configured_providers() -> list[Provider]:
         elif provider.key_env and os.getenv(provider.key_env):
             selected.append(provider)
     return selected
+
+
+def _is_auto_openrouter_model(model: str | None) -> bool:
+    return not model or model.strip().lower() in {"auto", "free", "openrouter/free"}
+
+
+def _free_openrouter_models(
+    api_key: str,
+    *,
+    tools_requested: bool,
+    timeout: int,
+) -> list[str]:
+    """Discover currently free OpenRouter models, without hard-coding a model id."""
+    try:
+        response = requests.get(
+            OPENROUTER_MODELS_ENDPOINT,
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=min(timeout, 20),
+        )
+        response.raise_for_status()
+        payload = response.json()
+        models = payload.get("data") or []
+    except (requests.RequestException, ValueError, TypeError, AttributeError):
+        return []
+
+    candidates: list[str] = []
+    for item in models:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        pricing = item.get("pricing") or {}
+        try:
+            is_free = float(pricing.get("prompt", 1)) == 0 and float(pricing.get("completion", 1)) == 0
+        except (TypeError, ValueError):
+            is_free = False
+        if not is_free:
+            continue
+        supported = item.get("supported_parameters") or []
+        if tools_requested and not ({"tools", "tool_choice"} & set(supported)):
+            continue
+        candidates.append(str(item["id"]))
+    return candidates
+
+
+def _openrouter_model_candidates(
+    provider: Provider,
+    *,
+    tools_requested: bool,
+    timeout: int,
+) -> list[str]:
+    configured = os.getenv(provider.model_env)
+    if not _is_auto_openrouter_model(configured):
+        return [configured.strip()]
+    api_key = os.getenv(provider.key_env or "", "")
+    discovered = _free_openrouter_models(
+        api_key,
+        tools_requested=tools_requested,
+        timeout=timeout,
+    )
+    max_models = max(1, int(os.getenv("OPENROUTER_MAX_FREE_MODELS", str(DEFAULT_MAX_FREE_MODELS))))
+    return discovered[:max_models] or ["openrouter/free"]
 
 
 
@@ -178,16 +240,29 @@ class FallbackLLM(BaseLLM):
         # Each provider receives only the original pre-tool conversation. A
         # provider-specific assistant/tool history never crosses this boundary.
         for provider in self.providers:
-            try:
-                return self._call_provider_session(
+            models = (
+                _openrouter_model_candidates(
                     provider,
-                    original_messages,
-                    tools,
-                    available_functions,
+                    tools_requested=bool(tools),
+                    timeout=self.timeout,
                 )
-            except ProviderFailure as exc:
-                self.last_errors.append(str(exc))
-                continue
+                if provider.name == "openrouter"
+                else [os.getenv(provider.model_env) or provider.default_model]
+            )
+            for model in models:
+                if not model:
+                    continue
+                try:
+                    return self._call_provider_session(
+                        provider,
+                        original_messages,
+                        tools,
+                        available_functions,
+                        model=model,
+                    )
+                except ProviderFailure as exc:
+                    self.last_errors.append(f"{provider.name}/{model}:{exc}")
+                    continue
 
         raise RuntimeError(
             "All configured LLM providers failed or exhausted their quotas. "
@@ -200,6 +275,8 @@ class FallbackLLM(BaseLLM):
         messages: list[dict[str, Any]],
         tools: Optional[List[dict]],
         available_functions: Optional[Dict[str, Any]],
+        *,
+        model: str,
     ) -> Union[str, List[Dict[str, Any]]]:
         if provider.name == "gemini" and tools:
             raise ProviderFailure(
@@ -209,7 +286,6 @@ class FallbackLLM(BaseLLM):
         session_messages = list(messages)
         max_rounds = max(1, int(os.getenv("LLM_MAX_TOOL_ROUNDS", str(DEFAULT_MAX_TOOL_ROUNDS))))
         for round_number in range(max_rounds):
-            model = os.getenv(provider.model_env) or provider.default_model
             api_key = os.getenv(provider.key_env, "local") if provider.key_env else "local"
             payload: dict[str, Any] = {
                 "model": model,
