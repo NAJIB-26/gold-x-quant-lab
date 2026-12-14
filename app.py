@@ -60,6 +60,44 @@ def _write_json_atomically(path: Path, payload: dict) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def _failed_agent_records(trace: dict | None) -> list[dict]:
+    """Return explicit agent failures instead of collapsing them into one warning."""
+    failures: list[dict] = []
+    for item in (trace or {}).get("agents", []):
+        blockers = [str(reason) for reason in (item.get("blocking_reasons") or [])]
+        if item.get("decision") == "UNSTRUCTURED_OUTPUT" or blockers:
+            failures.append({
+                "agent": item.get("agent", "Unknown agent"),
+                "stage": item.get("stage"),
+                "decision": item.get("decision", "UNKNOWN"),
+                "reasons": blockers or ["Agent output did not pass the structured-output contract."],
+                "summary": item.get("summary", "No structured summary supplied."),
+            })
+    return failures
+
+
+def _render_agent_failures(trace: dict | None) -> None:
+    failures = _failed_agent_records(trace)
+    if not failures:
+        return
+    names = ", ".join(
+        f"{item['agent']} (stage {item['stage']})" for item in failures
+    )
+    st.error(
+        "Agent output contract failed — blocked agents: "
+        + names
+        + ". No valid CIO decision was derived from these outputs."
+    )
+    with st.expander("Failed agent details", expanded=True):
+        for item in failures:
+            st.markdown(f"**{item['agent']} — stage {item['stage']}**")
+            st.write({
+                "decision": item["decision"],
+                "reasons": item["reasons"],
+                "summary": item["summary"],
+            })
+
+
 def _persist_streamlit_run(
     run_id: str,
     *,
@@ -96,6 +134,7 @@ def _persist_streamlit_run(
             "paper_only": True,
             "live_execution_allowed": False,
             "control_config": controls or {},
+            "failed_agents": _failed_agent_records(trace),
             "agent_trace_path": str(trace_path),
             "task_outputs_path": str(tasks_path),
             "final_report_path": str(report_path),
@@ -311,16 +350,22 @@ if st.button("Run sequential quant crew", type="primary", disabled=not can_run):
                 for index, item in enumerate(getattr(result, "tasks_output", []) or [])
             ]
             final_report = _redact_text(result)
+            failed_agents = _failed_agent_records(trace)
             st.session_state["agent_trace"] = trace
             run_root = _persist_streamlit_run(
                 run_id,
                 trace=trace,
                 task_outputs=task_outputs,
                 final_report=final_report,
-                status="COMPLETED",
+                status="DEGRADED" if failed_agents else "COMPLETED",
                 controls=selected_controls.to_dict(),
             )
-            st.success(f"Run archived: {run_id}")
+            if failed_agents:
+                st.warning(
+                    f"Run archived as DEGRADED: {len(failed_agents)} agent(s) failed the output contract."
+                )
+            else:
+                st.success(f"Run archived: {run_id}")
             st.caption(f"Artifacts: {run_root}")
             st.subheader("Final CIO report")
             st.code(final_report, language="text")
@@ -360,6 +405,8 @@ if st.button("Run sequential quant crew", type="primary", disabled=not can_run):
                     "or configure another valid provider and matching MODEL_* value."
                 )
             st.exception(exc)
+
+_render_agent_failures(st.session_state.get("agent_trace"))
 
 st.divider()
 trace_tab, signals_tab, collaboration_tab, controls_tab, monitoring_tab, operator_tab = st.tabs([
