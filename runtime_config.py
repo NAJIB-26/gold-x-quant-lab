@@ -67,3 +67,33 @@ def missing_resources() -> tuple[list[str], list[str]]:
     from llm_router import configured_provider_names
 
     return missing_data, configured_provider_names()
+
+
+def llm_configuration_snapshot() -> dict[str, Any]:
+    """Return non-secret diagnostics for hosted dashboards and support checks."""
+    load_runtime_secrets()
+    from llm_router import PROVIDERS
+
+    order = [item.strip().lower() for item in os.getenv("LLM_PROVIDER_ORDER", "openrouter").split(",") if item.strip()]
+    entries: list[dict[str, Any]] = []
+    for name in order:
+        provider = PROVIDERS.get(name)
+        if provider is None:
+            entries.append({"provider": name, "status": "UNKNOWN_PROVIDER"})
+            continue
+        key_configured = provider.local or bool(provider.key_env and os.getenv(provider.key_env, "").strip())
+        model = os.getenv(provider.model_env, "").strip() or provider.default_model
+        entries.append({
+            "provider": name,
+            "key_configured": key_configured,
+            "model_configured": bool(model),
+            "model": model or None,
+            "supports_tools": provider.supports_tools,
+            "ready": key_configured and bool(model),
+        })
+    return {
+        "provider_order": order,
+        "providers": entries,
+        "configured_provider_names": [item["provider"] for item in entries if item.get("ready")],
+        "secret_values_exposed": False,
+    }

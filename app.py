@@ -17,8 +17,8 @@ from streamlit.errors import StreamlitSecretNotFoundError
 from agents import build_agents
 from agent_trace import build_agent_trace
 from control_config import ControlConfig, advisory_score, apply_model_config, save_control_config
-from llm_router import configured_provider_names
-from runtime_config import load_runtime_secrets
+from llm_router import build_llm, configured_provider_names
+from runtime_config import llm_configuration_snapshot, load_runtime_secrets
 from tasks import build_tasks
 
 
@@ -29,12 +29,11 @@ ARTIFACTS_ROOT = Path(os.getenv("GOLD_X_QUANT_ARTIFACTS_ROOT", PROJECT_ROOT / "a
 def load_streamlit_secrets() -> None:
     try:
         secrets = st.secrets
+        for name, value in secrets.items():
+            if isinstance(value, (str, int, float, bool)):
+                os.environ.setdefault(name, str(value))
     except StreamlitSecretNotFoundError:
         return
-
-    for name, value in secrets.items():
-        if isinstance(value, (str, int, float, bool)):
-            os.environ.setdefault(name, str(value))
 
 
 def latest_monitoring_report() -> dict | None:
@@ -98,6 +97,7 @@ st.set_page_config(
     layout="wide",
 )
 load_dotenv()
+load_streamlit_secrets()
 load_runtime_secrets()
 
 st.title("Gold X Quant Lab")
@@ -119,6 +119,7 @@ missing_data = [
     name for name in ("FRED_API_KEY", "TWELVE_DATA_API_KEY") if not os.getenv(name)
 ]
 providers = configured_provider_names()
+llm_config = llm_configuration_snapshot()
 if "control_config" not in st.session_state:
     default_provider = providers[0] if providers else "openrouter"
     default_model_env = {
@@ -150,6 +151,20 @@ with right:
         )
     else:
         st.error("No LLM provider with a key and model is configured")
+    with st.expander("LLM configuration diagnostics"):
+        st.json(llm_config)
+    if st.button("Test LLM connection", disabled=not providers):
+        with st.spinner("Testing the configured LLM provider…"):
+            try:
+                diagnostic_llm = build_llm()
+                response = diagnostic_llm.call("Reply with exactly: LLM_OK")
+                st.success(
+                    f"LLM connectivity passed: provider={diagnostic_llm.last_provider}, "
+                    f"model={diagnostic_llm.last_model}, response_length={len(str(response))}"
+                )
+            except Exception as exc:
+                st.error("LLM connectivity failed; no research crew was started.")
+                st.code(str(exc), language="text")
 
 st.divider()
 st.subheader("Research gates")
