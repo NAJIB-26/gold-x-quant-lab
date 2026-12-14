@@ -38,6 +38,8 @@ python main.py
 
 Streamlit is an optional dashboard; GitHub Actions can run the report without it. Streamlit deployments can provide flat secrets such as `FRED_API_KEY`, `TWELVE_DATA_API_KEY`, and `OPENROUTER_API_KEY` in Streamlit secrets. The app loads those values for agent startup. `app.py` is the dashboard entrypoint.
 
+Each Streamlit crew run now receives a unique `streamlit_<timestamp>` run id and writes non-secret audit artifacts under `artifacts/<run_id>/`: `agent_trace.json`, `task_outputs.json`, `final_cio_report.txt`, `llm_diagnostics.json`, and `run_manifest.json`; failed runs also write `error.json`. JSON writes are atomic, outputs are redacted for common bearer/API-key forms, and manifests always declare `paper_only=true` and `live_execution_allowed=false`. Streamlit Cloud's local filesystem is not a durable cross-deployment store, so copy these artifacts to an external store or CI artifact if long-term retention is required.
+
 يحتوي الموقع على تبويب **Operator Console** اختياري مرتبط بنفس `artifacts/monitoring` التي يقرأها `operator-tui`. يستطيع التبويب بناء snapshot مراقبة حتمي أو قراءة حالة GitHub Actions فقط؛ لا يشغل CrewAI ولا ينفذ Paper Execution ولا يغير `CIO_GATE`. وللتشغيل المحلي:
 
 ```bash

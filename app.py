@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import os
 import json
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,6 +26,83 @@ from tasks import build_tasks
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 ARTIFACTS_ROOT = Path(os.getenv("GOLD_X_QUANT_ARTIFACTS_ROOT", PROJECT_ROOT / "artifacts"))
+
+
+def _redact_text(value: str) -> str:
+    """Remove common credential forms before writing runtime output to disk."""
+    text = str(value)
+    text = re.sub(r"sk-or-v1-[A-Za-z0-9]+", "[REDACTED_OPENROUTER_KEY]", text)
+    text = re.sub(r"Bearer\s+\S+", "Bearer [REDACTED]", text, flags=re.IGNORECASE)
+    return text
+
+
+def _write_json_atomically(path: Path, payload: dict) -> None:
+    """Write a complete JSON artifact or leave the previous artifact untouched."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2, allow_nan=False)
+            handle.write("\n")
+            temporary = Path(handle.name)
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _persist_streamlit_run(
+    run_id: str,
+    *,
+    trace: dict,
+    task_outputs: list[dict],
+    final_report: str,
+    status: str,
+    controls: dict | None,
+    error: str | None = None,
+) -> Path:
+    """Persist all non-secret Streamlit run outputs under one auditable run id."""
+    run_root = ARTIFACTS_ROOT / run_id
+    trace_path = run_root / "agent_trace.json"
+    tasks_path = run_root / "task_outputs.json"
+    report_path = run_root / "final_cio_report.txt"
+    diagnostics_path = run_root / "llm_diagnostics.json"
+    manifest_path = run_root / "run_manifest.json"
+
+    _write_json_atomically(trace_path, trace)
+    _write_json_atomically(tasks_path, {"run_id": run_id, "tasks": task_outputs})
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(_redact_text(final_report), encoding="utf-8")
+    _write_json_atomically(diagnostics_path, llm_configuration_snapshot())
+    _write_json_atomically(
+        manifest_path,
+        {
+            "schema_version": "streamlit_run_manifest_v1",
+            "run_id": run_id,
+            "status": status,
+            "paper_only": True,
+            "live_execution_allowed": False,
+            "control_config": controls or {},
+            "agent_trace_path": str(trace_path),
+            "task_outputs_path": str(tasks_path),
+            "final_report_path": str(report_path),
+            "llm_diagnostics_path": str(diagnostics_path),
+            "error": _redact_text(error) if error else None,
+        },
+    )
+    if error:
+        _write_json_atomically(
+            run_root / "error.json",
+            {"run_id": run_id, "status": status, "error": _redact_text(error)},
+        )
+    return run_root
 
 
 def load_streamlit_secrets() -> None:
@@ -181,6 +260,7 @@ if not can_run:
     )
 
 if st.button("Run sequential quant crew", type="primary", disabled=not can_run):
+    run_id = datetime.now(timezone.utc).strftime("streamlit_%Y%m%dT%H%M%S%fZ")
     with st.spinner("Running the eight-agent sequential workflow…"):
         try:
             selected_controls = st.session_state["control_config"]
@@ -196,17 +276,64 @@ if st.button("Run sequential quant crew", type="primary", disabled=not can_run):
             )
             result = crew.kickoff()
             raw_outputs = [str(getattr(item, "raw", item)) for item in (getattr(result, "tasks_output", []) or [])]
-            st.session_state["agent_trace"] = build_agent_trace(
+            trace = build_agent_trace(
                 raw_outputs,
-                datetime.now(timezone.utc).strftime("streamlit-%Y%m%dT%H%M%SZ"),
+                run_id,
                 control_config=selected_controls.to_dict(),
             )
+            task_outputs = [
+                {
+                    "index": index,
+                    "agent": _redact_text(getattr(item, "agent", "")),
+                    "description": _redact_text(getattr(item, "description", "")),
+                    "raw": _redact_text(getattr(item, "raw", item)),
+                }
+                for index, item in enumerate(getattr(result, "tasks_output", []) or [])
+            ]
+            final_report = _redact_text(result)
+            st.session_state["agent_trace"] = trace
+            run_root = _persist_streamlit_run(
+                run_id,
+                trace=trace,
+                task_outputs=task_outputs,
+                final_report=final_report,
+                status="COMPLETED",
+                controls=selected_controls.to_dict(),
+            )
+            st.success(f"Run archived: {run_id}")
+            st.caption(f"Artifacts: {run_root}")
             st.subheader("Final CIO report")
-            st.code(str(result), language="text")
+            st.code(final_report, language="text")
         except Exception as exc:
+            error_text = str(exc)
+            failed_trace = build_agent_trace(
+                [],
+                run_id,
+                control_config=(
+                    st.session_state["control_config"].to_dict()
+                    if "control_config" in st.session_state
+                    else None
+                ),
+            )
+            st.session_state["agent_trace"] = failed_trace
+            try:
+                _persist_streamlit_run(
+                    run_id,
+                    trace=failed_trace,
+                    task_outputs=[],
+                    final_report="",
+                    status="FAILED",
+                    controls=(
+                        st.session_state["control_config"].to_dict()
+                        if "control_config" in st.session_state
+                        else None
+                    ),
+                    error=error_text,
+                )
+            except (OSError, TypeError, ValueError) as persist_error:
+                st.warning("Run failed and artifact persistence also failed: " + str(persist_error))
             st.error("The crew stopped safely before producing a final report.")
-            message = str(exc)
-            if "401" in message or "invalid_api_key" in message.lower():
+            if "401" in error_text or "invalid_api_key" in error_text.lower():
                 st.error(
                     "The configured LLM API key was rejected (HTTP 401). "
                     "Replace the provider key in Streamlit App settings → Secrets, "
