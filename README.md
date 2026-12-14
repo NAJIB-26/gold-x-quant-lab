@@ -42,6 +42,8 @@ Each Streamlit crew run now receives a unique `streamlit_<timestamp>` run id and
 
 For permanent hosted retention, configure a dedicated private GitHub audit repository in Streamlit Secrets: `AUDIT_STORE_GITHUB_TOKEN`, `AUDIT_STORE_GITHUB_REPO`, `AUDIT_STORE_GITHUB_BRANCH`, and optionally `AUDIT_STORE_GITHUB_ROOT`. The token should be a fine-grained token with **Contents: write** only on that dedicated repository. After local atomic writes, the app uploads the redacted run files through the GitHub Contents API and writes `PUBLISHED.json` as the completion marker. `durable_store_status.json` and the manifest show `PUBLISHED`, `NOT_CONFIGURED`, or `FAILED`; a remote-store failure never deletes the local artifacts or fabricates a successful research result.
 
+The Streamlit crew runner is checkpointed: it executes one agent task at a time, writes `checkpoints/<stage>_<agent>.json` and updates `run_manifest.json` after every successful stage. The **Start new checkpointed run** and **Resume latest interrupted run** controls skip verified completed stages and rerun only the failed/current stage. Resume is blocked when the input fingerprint changes, a checkpoint is corrupt, or the run is not marked resumable. A successful full run sets `resume_allowed=false`; a failed run preserves the last successful stage and remains resumable. Each checkpoint is uploaded to the configured audit repository when available.
+
 يحتوي الموقع على تبويب **Operator Console** اختياري مرتبط بنفس `artifacts/monitoring` التي يقرأها `operator-tui`. يستطيع التبويب بناء snapshot مراقبة حتمي أو قراءة حالة GitHub Actions فقط؛ لا يشغل CrewAI ولا ينفذ Paper Execution ولا يغير `CIO_GATE`. وللتشغيل المحلي:
 
 ```bash

@@ -1,0 +1,319 @@
+"""Checkpointed, resumable CrewAI execution for the research-only workflow."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import re
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from crewai import Crew, Process
+
+from agent_trace import _parse_payload
+
+AGENT_KEYS = (
+    "economist",
+    "data_engineer",
+    "quant",
+    "auditor",
+    "trader",
+    "risk",
+    "devil",
+    "cio",
+)
+
+
+class ResumeBlocked(RuntimeError):
+    """The run cannot safely resume because its checkpoint contract changed."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _redact(value: Any) -> str:
+    text = str(value)
+    text = re.sub(r"sk-or-v1-[A-Za-z0-9]+", "[REDACTED_OPENROUTER_KEY]", text)
+    return re.sub(r"Bearer\s+\S+", "Bearer [REDACTED]", text, flags=re.IGNORECASE)
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent,
+            prefix=f".{path.name}.", suffix=".tmp", delete=False,
+        ) as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2, allow_nan=False)
+            handle.write("\n")
+            temporary = Path(handle.name)
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _safe_run_id(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]", "_", value.strip())
+    if not cleaned:
+        raise ValueError("run_id must contain at least one safe character")
+    return cleaned
+
+
+def input_fingerprint(artifacts_root: Path) -> str:
+    """Fingerprint data and deterministic gate inputs, excluding run-specific output."""
+    digest = hashlib.sha256()
+    candidates: list[Path] = []
+    for relative_root in ("input_data", "gates"):
+        root = artifacts_root / relative_root
+        if root.exists():
+            candidates.extend(path for path in root.rglob("*") if path.is_file())
+    for path in sorted(candidates):
+        digest.update(str(path.relative_to(artifacts_root)).encode("utf-8"))
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    digest.update(os.getenv("LLM_PROVIDER_ORDER", "openrouter").encode("utf-8"))
+    digest.update(os.getenv("MODEL_OPENROUTER", "auto").encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _checkpoint_path(run_root: Path, index: int, agent_key: str) -> Path:
+    return run_root / "checkpoints" / f"{index:02d}_{agent_key}.json"
+
+
+def _load_checkpoint(run_root: Path, index: int, agent_key: str) -> dict[str, Any] | None:
+    path = _checkpoint_path(run_root, index, agent_key)
+    if not path.exists():
+        return None
+    try:
+        payload = _read_json(path)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ResumeBlocked(f"Invalid checkpoint {path.name}: {exc}") from exc
+    if payload.get("status") != "COMPLETED":
+        return None
+    return payload
+
+
+def _checkpoint_context(checkpoints: list[dict[str, Any]]) -> str:
+    parts: list[str] = []
+    for item in checkpoints:
+        output = item.get("output", {})
+        if isinstance(output, dict):
+            text = json.dumps(output, ensure_ascii=False, sort_keys=True)
+        else:
+            text = str(output)
+        parts.append(
+            f"CHECKPOINT {item.get('task_index')} ({item.get('agent')}):\n"
+            + text[:8000]
+        )
+    return "\n\n".join(parts)[-24000:]
+
+
+def _prepare_task(task: Any, checkpoints: list[dict[str, Any]]) -> Any:
+    """Clone a task and replace CrewAI task-context replay with checkpoint context."""
+    prepared = copy.copy(task)
+    prepared.context = []
+    prior = _checkpoint_context(checkpoints)
+    if prior:
+        prepared.description = (
+            str(task.description)
+            + "\n\nThe following are validated outputs from completed prior stages. "
+            + "Use them as evidence; do not repeat those stages:\n"
+            + prior
+        )
+    return prepared
+
+
+def latest_resumable_run(artifacts_root: Path) -> dict[str, Any] | None:
+    candidates: list[tuple[float, dict[str, Any]]] = []
+    for manifest_path in artifacts_root.glob("streamlit_*/run_manifest.json"):
+        try:
+            manifest = _read_json(manifest_path)
+        except (OSError, json.JSONDecodeError):
+            continue
+        if manifest.get("resume_allowed") and manifest.get("status") in {"FAILED", "RUNNING", "DEGRADED"}:
+            candidates.append((manifest_path.stat().st_mtime, manifest))
+    return max(candidates, key=lambda item: item[0])[1] if candidates else None
+
+
+def _write_manifest(run_root: Path, manifest: dict[str, Any]) -> None:
+    _write_json(run_root / "run_manifest.json", manifest)
+
+
+def run_checkpointed_crew(
+    *,
+    agents: dict[str, Any],
+    tasks: list[Any],
+    artifacts_root: Path,
+    controls: dict[str, Any] | None = None,
+    run_id: str | None = None,
+    resume_run_id: str | None = None,
+    publish_checkpoint: Callable[[Path, str], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Run one CrewAI task at a time and resume only after verified checkpoints."""
+    if len(tasks) != len(AGENT_KEYS):
+        raise ValueError(f"Expected {len(AGENT_KEYS)} tasks, received {len(tasks)}")
+    if resume_run_id:
+        run_id = _safe_run_id(resume_run_id)
+    else:
+        run_id = _safe_run_id(run_id or datetime.now(timezone.utc).strftime("streamlit_%Y%m%dT%H%M%S%fZ"))
+    run_root = artifacts_root / run_id
+    run_root.mkdir(parents=True, exist_ok=True)
+    current_fingerprint = input_fingerprint(artifacts_root)
+
+    manifest_path = run_root / "run_manifest.json"
+    if resume_run_id:
+        if not manifest_path.exists():
+            raise ResumeBlocked(f"No manifest found for run {run_id}")
+        manifest = _read_json(manifest_path)
+        if not manifest.get("resume_allowed"):
+            raise ResumeBlocked("This run is not marked as resumable")
+        previous_fingerprint = manifest.get("input_fingerprint")
+        if previous_fingerprint and previous_fingerprint != current_fingerprint:
+            raise ResumeBlocked("Input fingerprint changed; refusing unsafe resume")
+    else:
+        manifest = {
+            "schema_version": "checkpoint_manifest_v1",
+            "run_id": run_id,
+            "created_at_utc": _now(),
+            "status": "RUNNING",
+            "current_stage": 1,
+            "last_successful_task": 0,
+            "completed_agents": [],
+            "failed_agent": None,
+            "resume_allowed": True,
+            "paper_only": True,
+            "live_execution_allowed": False,
+            "control_config": controls or {},
+        }
+
+    manifest["status"] = "RUNNING"
+    manifest["input_fingerprint"] = current_fingerprint
+    _write_manifest(run_root, manifest)
+
+    checkpoints: list[dict[str, Any]] = []
+    raw_outputs: list[str] = []
+    completed_count = int(manifest.get("last_successful_task", 0))
+    for index, agent_key in enumerate(AGENT_KEYS, start=1):
+        checkpoint = _load_checkpoint(run_root, index, agent_key)
+        if index <= completed_count and checkpoint:
+            checkpoints.append(checkpoint)
+            raw_outputs.append(_redact(checkpoint.get("raw_output", checkpoint.get("output", ""))))
+            continue
+        completed_count = index - 1
+        manifest.update({
+            "status": "RUNNING",
+            "current_stage": index,
+            "last_successful_task": completed_count,
+            "failed_agent": None,
+            "input_fingerprint": input_fingerprint(artifacts_root),
+        })
+        _write_manifest(run_root, manifest)
+        try:
+            prepared_task = _prepare_task(tasks[index - 1], checkpoints)
+            crew = Crew(
+                agents=[agents[agent_key]],
+                tasks=[prepared_task],
+                process=Process.sequential,
+                verbose=True,
+                memory=False,
+            )
+            result = crew.kickoff()
+            outputs = getattr(result, "tasks_output", []) or []
+            raw = _redact(getattr(outputs[0], "raw", result) if outputs else result)
+            parsed = _parse_payload(raw)
+            if not parsed and not raw.strip():
+                raise ResumeBlocked(f"{agent_key}: empty output")
+            if index > 1 and parsed is None:
+                raise ResumeBlocked(f"{agent_key}: output was not valid JSON")
+            output: Any = parsed if parsed is not None else {"summary": raw, "output_kind": "text"}
+            checkpoint = {
+                "schema_version": "agent_checkpoint_v1",
+                "run_id": run_id,
+                "task_index": index,
+                "agent": getattr(agents[agent_key], "role", agent_key),
+                "agent_key": agent_key,
+                "status": "COMPLETED",
+                "generated_at_utc": _now(),
+                "input_fingerprint": input_fingerprint(artifacts_root),
+                "output": output,
+                "raw_output": raw,
+            }
+            _write_json(_checkpoint_path(run_root, index, agent_key), checkpoint)
+            checkpoints.append(checkpoint)
+            raw_outputs.append(raw)
+            completed_count = index
+            manifest.update({
+                "status": "RUNNING" if index < len(AGENT_KEYS) else "COMPLETED",
+                "current_stage": index + 1 if index < len(AGENT_KEYS) else None,
+                "last_successful_task": index,
+                "completed_agents": [item["agent"] for item in checkpoints],
+                "failed_agent": None,
+                "input_fingerprint": input_fingerprint(artifacts_root),
+                "resume_allowed": index < len(AGENT_KEYS),
+            })
+            _write_manifest(run_root, manifest)
+            if publish_checkpoint:
+                try:
+                    publish_checkpoint(run_root, run_id)
+                except Exception as publish_error:  # storage failure must not fabricate a task failure
+                    manifest["last_publish_error"] = _redact(publish_error)
+                    _write_manifest(run_root, manifest)
+        except Exception as exc:
+            failure = {
+                "schema_version": "agent_checkpoint_v1",
+                "run_id": run_id,
+                "task_index": index,
+                "agent": getattr(agents[agent_key], "role", agent_key),
+                "agent_key": agent_key,
+                "status": "FAILED",
+                "generated_at_utc": _now(),
+                "error": _redact(exc),
+            }
+            _write_json(_checkpoint_path(run_root, index, agent_key), failure)
+            manifest.update({
+                "status": "FAILED",
+                "current_stage": index,
+                "last_successful_task": completed_count,
+                "completed_agents": [item["agent"] for item in checkpoints],
+                "failed_agent": getattr(agents[agent_key], "role", agent_key),
+                "failed_stage": index,
+                "resume_allowed": True,
+                "input_fingerprint": input_fingerprint(artifacts_root),
+            })
+            _write_manifest(run_root, manifest)
+            if publish_checkpoint:
+                try:
+                    publish_checkpoint(run_root, run_id)
+                except Exception as publish_error:
+                    manifest["last_publish_error"] = _redact(publish_error)
+                    _write_manifest(run_root, manifest)
+            return {
+                "run_id": run_id,
+                "status": "FAILED",
+                "run_root": run_root,
+                "manifest": manifest,
+                "raw_outputs": raw_outputs,
+                "checkpoints": checkpoints,
+                "failed_agent": manifest["failed_agent"],
+                "failed_stage": index,
+            }
+
+    return {
+        "run_id": run_id,
+        "status": manifest["status"],
+        "run_root": run_root,
+        "manifest": manifest,
+        "raw_outputs": raw_outputs,
+        "checkpoints": checkpoints,
+        "failed_agent": manifest.get("failed_agent"),
+        "failed_stage": manifest.get("failed_stage"),
+    }

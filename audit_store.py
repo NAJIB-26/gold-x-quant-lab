@@ -54,21 +54,31 @@ def _github_url(relative_path: str) -> str:
 
 def _put_file(relative_path: str, content: bytes, message: str) -> dict[str, Any]:
     token = os.environ["AUDIT_STORE_GITHUB_TOKEN"].strip()
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "message": message,
+        "content": base64.b64encode(content).decode("ascii"),
+        "branch": os.getenv("AUDIT_STORE_GITHUB_BRANCH", DEFAULT_AUDIT_BRANCH),
+    }
+    url = _github_url(relative_path)
     response = requests.put(
-        _github_url(relative_path),
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "Content-Type": "application/json",
-        },
-        json={
-            "message": message,
-            "content": base64.b64encode(content).decode("ascii"),
-            "branch": os.getenv("AUDIT_STORE_GITHUB_BRANCH", DEFAULT_AUDIT_BRANCH),
-        },
+        url,
+        headers=headers,
+        json=payload,
         timeout=30,
     )
+    if response.status_code in {409, 422}:
+        current = requests.get(url, headers=headers, timeout=30)
+        if current.status_code == 200:
+            current_sha = current.json().get("sha")
+            if current_sha:
+                payload["sha"] = current_sha
+                response = requests.put(url, headers=headers, json=payload, timeout=30)
     if response.status_code not in {200, 201}:
         detail = response.text[:500].replace("\n", " ")
         raise AuditStoreError(f"GitHub audit upload failed: HTTP {response.status_code}: {detail}")

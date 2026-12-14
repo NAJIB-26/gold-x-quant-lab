@@ -13,13 +13,13 @@ from pathlib import Path
 
 import requests
 import streamlit as st
-from crewai import Crew, Process
 from dotenv import load_dotenv
 from streamlit.errors import StreamlitSecretNotFoundError
 
 from audit_store import AuditStoreError, audit_store_status, publish_run
 from agents import build_agents
 from agent_trace import build_agent_trace
+from checkpoint_runner import ResumeBlocked, latest_resumable_run, run_checkpointed_crew
 from control_config import ControlConfig, advisory_score, apply_model_config, save_control_config
 from llm_router import build_llm, configured_provider_names
 from runtime_config import llm_configuration_snapshot, load_runtime_secrets
@@ -65,6 +65,8 @@ def _failed_agent_records(trace: dict | None) -> list[dict]:
     failures: list[dict] = []
     for item in (trace or {}).get("agents", []):
         blockers = [str(reason) for reason in (item.get("blocking_reasons") or [])]
+        if item.get("summary") == "No output was returned." and item.get("decision") == "UNSTRUCTURED_OUTPUT":
+            continue
         if item.get("decision") == "UNSTRUCTURED_OUTPUT" or blockers:
             failures.append({
                 "agent": item.get("agent", "Unknown agent"),
@@ -125,24 +127,30 @@ def _persist_streamlit_run(
     diagnostics = llm_configuration_snapshot()
     diagnostics["audit_store"] = durable_status
     _write_json_atomically(diagnostics_path, diagnostics)
-    _write_json_atomically(
-        manifest_path,
-        {
-            "schema_version": "streamlit_run_manifest_v1",
-            "run_id": run_id,
-            "status": status,
-            "paper_only": True,
-            "live_execution_allowed": False,
-            "control_config": controls or {},
-            "failed_agents": _failed_agent_records(trace),
-            "agent_trace_path": str(trace_path),
-            "task_outputs_path": str(tasks_path),
-            "final_report_path": str(report_path),
-            "llm_diagnostics_path": str(diagnostics_path),
-            "durable_store": durable_status,
-            "error": _redact_text(error) if error else None,
-        },
-    )
+    manifest: dict = {}
+    if manifest_path.exists():
+        try:
+            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                manifest.update(loaded)
+        except (OSError, json.JSONDecodeError):
+            manifest = {}
+    manifest.update({
+        "schema_version": manifest.get("schema_version", "streamlit_run_manifest_v1"),
+        "run_id": run_id,
+        "status": status,
+        "paper_only": True,
+        "live_execution_allowed": False,
+        "control_config": controls or {},
+        "failed_agents": _failed_agent_records(trace),
+        "agent_trace_path": str(trace_path),
+        "task_outputs_path": str(tasks_path),
+        "final_report_path": str(report_path),
+        "llm_diagnostics_path": str(diagnostics_path),
+        "durable_store": durable_status,
+        "error": _redact_text(error) if error else None,
+    })
+    _write_json_atomically(manifest_path, manifest)
     if error:
         _write_json_atomically(
             run_root / "error.json",
@@ -318,93 +326,85 @@ if not can_run:
         "No synthetic observations or fabricated results will be used."
     )
 
-if st.button("Run sequential quant crew", type="primary", disabled=not can_run):
-    run_id = datetime.now(timezone.utc).strftime("streamlit_%Y%m%dT%H%M%S%fZ")
-    with st.spinner("Running the eight-agent sequential workflow…"):
+resume_candidate = latest_resumable_run(ARTIFACTS_ROOT)
+start_col, resume_col = st.columns(2)
+with start_col:
+    start_run = st.button("Start new checkpointed run", type="primary", disabled=not can_run)
+with resume_col:
+    resume_run = st.button(
+        "Resume latest interrupted run",
+        disabled=not can_run or resume_candidate is None,
+    )
+
+if start_run or resume_run:
+    selected_controls = st.session_state["control_config"]
+    resume_id = str(resume_candidate.get("run_id")) if resume_run and resume_candidate else None
+    run_id = resume_id or datetime.now(timezone.utc).strftime("streamlit_%Y%m%dT%H%M%S%fZ")
+    with st.spinner("Running checkpointed eight-agent workflow…"):
         try:
-            selected_controls = st.session_state["control_config"]
             apply_model_config(selected_controls)
             agents = build_agents()
             tasks = build_tasks(agents)
-            crew = Crew(
-                agents=list(agents.values()),
+            runner_result = run_checkpointed_crew(
+                agents=agents,
                 tasks=tasks,
-                process=Process.sequential,
-                verbose=True,
-                memory=False,
+                artifacts_root=ARTIFACTS_ROOT,
+                controls=selected_controls.to_dict(),
+                run_id=run_id,
+                resume_run_id=resume_id,
+                publish_checkpoint=publish_run,
             )
-            result = crew.kickoff()
-            raw_outputs = [str(getattr(item, "raw", item)) for item in (getattr(result, "tasks_output", []) or [])]
-            trace = build_agent_trace(
-                raw_outputs,
-                run_id,
-                control_config=selected_controls.to_dict(),
-            )
+            run_id = runner_result["run_id"]
+            raw_outputs = runner_result["raw_outputs"]
+            trace = build_agent_trace(raw_outputs, run_id, control_config=selected_controls.to_dict())
             task_outputs = [
                 {
-                    "index": index,
-                    "agent": _redact_text(getattr(item, "agent", "")),
-                    "description": _redact_text(getattr(item, "description", "")),
-                    "raw": _redact_text(getattr(item, "raw", item)),
+                    "index": item.get("task_index"),
+                    "agent": _redact_text(item.get("agent", "")),
+                    "raw": _redact_text(item.get("raw_output", item.get("output", ""))),
+                    "status": item.get("status"),
                 }
-                for index, item in enumerate(getattr(result, "tasks_output", []) or [])
+                for item in runner_result["checkpoints"]
             ]
-            final_report = _redact_text(result)
+            final_report = _redact_text(raw_outputs[-1] if raw_outputs else "")
             failed_agents = _failed_agent_records(trace)
             st.session_state["agent_trace"] = trace
+            run_status = (
+                "COMPLETED"
+                if runner_result["status"] == "COMPLETED" and not failed_agents
+                else "DEGRADED" if runner_result["status"] == "COMPLETED"
+                else "FAILED"
+            )
             run_root = _persist_streamlit_run(
                 run_id,
                 trace=trace,
                 task_outputs=task_outputs,
                 final_report=final_report,
-                status="DEGRADED" if failed_agents else "COMPLETED",
+                status=run_status,
                 controls=selected_controls.to_dict(),
-            )
-            if failed_agents:
-                st.warning(
-                    f"Run archived as DEGRADED: {len(failed_agents)} agent(s) failed the output contract."
-                )
-            else:
-                st.success(f"Run archived: {run_id}")
-            st.caption(f"Artifacts: {run_root}")
-            st.subheader("Final CIO report")
-            st.code(final_report, language="text")
-        except Exception as exc:
-            error_text = str(exc)
-            failed_trace = build_agent_trace(
-                [],
-                run_id,
-                control_config=(
-                    st.session_state["control_config"].to_dict()
-                    if "control_config" in st.session_state
+                error=(
+                    f"Checkpoint failed at {runner_result.get('failed_agent')}"
+                    if runner_result.get("failed_agent")
                     else None
                 ),
             )
-            st.session_state["agent_trace"] = failed_trace
-            try:
-                _persist_streamlit_run(
-                    run_id,
-                    trace=failed_trace,
-                    task_outputs=[],
-                    final_report="",
-                    status="FAILED",
-                    controls=(
-                        st.session_state["control_config"].to_dict()
-                        if "control_config" in st.session_state
-                        else None
-                    ),
-                    error=error_text,
-                )
-            except (OSError, TypeError, ValueError) as persist_error:
-                st.warning("Run failed and artifact persistence also failed: " + str(persist_error))
-            st.error("The crew stopped safely before producing a final report.")
-            if "401" in error_text or "invalid_api_key" in error_text.lower():
+            if runner_result.get("failed_agent"):
                 st.error(
-                    "The configured LLM API key was rejected (HTTP 401). "
-                    "Replace the provider key in Streamlit App settings → Secrets, "
-                    "or configure another valid provider and matching MODEL_* value."
+                    f"Run stopped at {runner_result['failed_agent']} (stage {runner_result.get('failed_stage')}). "
+                    "Earlier completed checkpoints were preserved; resume is available."
                 )
-            st.exception(exc)
+            elif failed_agents:
+                st.warning(f"Run archived as DEGRADED: {len(failed_agents)} agent(s) failed the output contract.")
+            else:
+                st.success(f"Run archived: {run_id}")
+            st.caption(f"Artifacts: {run_root}")
+            if final_report:
+                st.subheader("Latest agent output")
+                st.code(final_report, language="text")
+        except (ResumeBlocked, OSError, TypeError, ValueError) as exc:
+            error_text = str(exc)
+            st.error("Checkpointed run stopped safely: " + error_text)
+            st.info("No prior checkpoint was discarded. Correct the input or configuration and resume the same run.")
 
 _render_agent_failures(st.session_state.get("agent_trace"))
 
