@@ -11,11 +11,13 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+import requests
 import streamlit as st
 from crewai import Crew, Process
 from dotenv import load_dotenv
 from streamlit.errors import StreamlitSecretNotFoundError
 
+from audit_store import AuditStoreError, audit_store_status, publish_run
 from agents import build_agents
 from agent_trace import build_agent_trace
 from control_config import ControlConfig, advisory_score, apply_model_config, save_control_config
@@ -75,12 +77,16 @@ def _persist_streamlit_run(
     report_path = run_root / "final_cio_report.txt"
     diagnostics_path = run_root / "llm_diagnostics.json"
     manifest_path = run_root / "run_manifest.json"
+    durable_status = audit_store_status()
+    durable_status["status"] = "PENDING" if durable_status["configured"] else "NOT_CONFIGURED"
 
     _write_json_atomically(trace_path, trace)
     _write_json_atomically(tasks_path, {"run_id": run_id, "tasks": task_outputs})
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(_redact_text(final_report), encoding="utf-8")
-    _write_json_atomically(diagnostics_path, llm_configuration_snapshot())
+    diagnostics = llm_configuration_snapshot()
+    diagnostics["audit_store"] = durable_status
+    _write_json_atomically(diagnostics_path, diagnostics)
     _write_json_atomically(
         manifest_path,
         {
@@ -94,6 +100,7 @@ def _persist_streamlit_run(
             "task_outputs_path": str(tasks_path),
             "final_report_path": str(report_path),
             "llm_diagnostics_path": str(diagnostics_path),
+            "durable_store": durable_status,
             "error": _redact_text(error) if error else None,
         },
     )
@@ -102,6 +109,19 @@ def _persist_streamlit_run(
             run_root / "error.json",
             {"run_id": run_id, "status": status, "error": _redact_text(error)},
         )
+    if durable_status["configured"]:
+        try:
+            durable_status = publish_run(run_root, run_id)
+        except (AuditStoreError, OSError, requests.RequestException) as persist_error:
+            durable_status = {
+                **audit_store_status(),
+                "status": "FAILED",
+                "error": _redact_text(persist_error),
+            }
+        _write_json_atomically(run_root / "durable_store_status.json", durable_status)
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["durable_store"] = durable_status
+        _write_json_atomically(manifest_path, manifest)
     return run_root
 
 

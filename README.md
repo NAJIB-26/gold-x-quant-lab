@@ -40,6 +40,8 @@ Streamlit is an optional dashboard; GitHub Actions can run the report without it
 
 Each Streamlit crew run now receives a unique `streamlit_<timestamp>` run id and writes non-secret audit artifacts under `artifacts/<run_id>/`: `agent_trace.json`, `task_outputs.json`, `final_cio_report.txt`, `llm_diagnostics.json`, and `run_manifest.json`; failed runs also write `error.json`. JSON writes are atomic, outputs are redacted for common bearer/API-key forms, and manifests always declare `paper_only=true` and `live_execution_allowed=false`. Streamlit Cloud's local filesystem is not a durable cross-deployment store, so copy these artifacts to an external store or CI artifact if long-term retention is required.
 
+For permanent hosted retention, configure a dedicated private GitHub audit repository in Streamlit Secrets: `AUDIT_STORE_GITHUB_TOKEN`, `AUDIT_STORE_GITHUB_REPO`, `AUDIT_STORE_GITHUB_BRANCH`, and optionally `AUDIT_STORE_GITHUB_ROOT`. The token should be a fine-grained token with **Contents: write** only on that dedicated repository. After local atomic writes, the app uploads the redacted run files through the GitHub Contents API and writes `PUBLISHED.json` as the completion marker. `durable_store_status.json` and the manifest show `PUBLISHED`, `NOT_CONFIGURED`, or `FAILED`; a remote-store failure never deletes the local artifacts or fabricates a successful research result.
+
 يحتوي الموقع على تبويب **Operator Console** اختياري مرتبط بنفس `artifacts/monitoring` التي يقرأها `operator-tui`. يستطيع التبويب بناء snapshot مراقبة حتمي أو قراءة حالة GitHub Actions فقط؛ لا يشغل CrewAI ولا ينفذ Paper Execution ولا يغير `CIO_GATE`. وللتشغيل المحلي:
 
 ```bash
