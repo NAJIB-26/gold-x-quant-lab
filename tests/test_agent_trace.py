@@ -1,6 +1,6 @@
 import unittest
 
-from agent_trace import build_agent_trace
+from agent_trace import build_agent_trace, normalize_agent_output
 
 
 class AgentTraceTests(unittest.TestCase):
@@ -24,6 +24,22 @@ class AgentTraceTests(unittest.TestCase):
         self.assertEqual(first["decision"], "UNSTRUCTURED_OUTPUT")
         self.assertEqual(first["certainty"], "blocked")
         self.assertEqual(first["handoff_to"], "Data Engineer")
+
+    def test_economist_text_becomes_hypothesis_register(self):
+        result = normalize_agent_output("Economist", "Rates remain restrictive; test gold downside.")
+        self.assertEqual(result["decision"], "HYPOTHESIS_REGISTER")
+        self.assertEqual(result["certainty"], "review")
+        self.assertEqual(result["blocking_reasons"], [])
+
+    def test_empty_economist_output_is_unstructured_failure(self):
+        result = normalize_agent_output("Economist", "   ")
+        self.assertEqual(result["decision"], "UNSTRUCTURED_OUTPUT")
+        self.assertTrue(result["blocking_reasons"])
+
+    def test_data_engineer_requires_json(self):
+        result = normalize_agent_output("Data Engineer", "Dataset fetch completed successfully.")
+        self.assertEqual(result["decision"], "UNSTRUCTURED_OUTPUT")
+        self.assertTrue(result["blocking_reasons"])
 
 
 if __name__ == "__main__":

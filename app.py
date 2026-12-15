@@ -65,6 +65,8 @@ def _failed_agent_records(trace: dict | None) -> list[dict]:
     failures: list[dict] = []
     for item in (trace or {}).get("agents", []):
         blockers = [str(reason) for reason in (item.get("blocking_reasons") or [])]
+        if item.get("decision") == "HYPOTHESIS_REGISTER" and not blockers:
+            continue
         if item.get("summary") == "No output was returned." and item.get("decision") == "UNSTRUCTURED_OUTPUT":
             continue
         if item.get("decision") == "UNSTRUCTURED_OUTPUT" or blockers:
