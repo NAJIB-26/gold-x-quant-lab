@@ -24,9 +24,9 @@ jobs:
       CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
       FCC_API_KEY: ${{ secrets.FCC_API_KEY }}
 
-      # Use a pinned OpenRouter free model for reproducible tool-call tests.
+      # Prefer Groq when its repository secret is configured; keep OpenRouter as fallback.
       # Gemini remains opt-in until its native thought-signature adapter is ready.
-      LLM_PROVIDER_ORDER: ${{ vars.LLM_PROVIDER_ORDER || 'openrouter' }}
+      LLM_PROVIDER_ORDER: ${{ vars.LLM_PROVIDER_ORDER || 'groq,openrouter' }}
       MODEL_GEMINI: ${{ vars.MODEL_GEMINI }}
       MODEL_GROQ: ${{ vars.MODEL_GROQ }}
       LLM_MAX_INPUT_CHARS: ${{ vars.LLM_MAX_INPUT_CHARS || '24000' }}
