@@ -12,6 +12,7 @@ AGENT_ORDER = (
     "Professional Trader", "Risk Manager", "Devil's Advocate", "CIO",
 )
 TEXT_ALLOWED_AGENTS = {"Economist"}
+GATE_REQUIRED_FIELDS = ("status", "summary")
 NEXT_AGENT = dict(zip(AGENT_ORDER, (*AGENT_ORDER[1:], "Final deterministic orchestrator")))
 
 
@@ -44,6 +45,14 @@ def _tools(payload: dict[str, Any] | None, raw: str) -> list[str]:
 
 def _record(agent: str, raw: str, index: int) -> dict[str, Any]:
     payload = _parse_payload(raw)
+    if payload and agent not in TEXT_ALLOWED_AGENTS:
+        missing_fields = [
+            field
+            for field in GATE_REQUIRED_FIELDS
+            if not isinstance(payload.get(field), str) or not payload[field].strip()
+        ]
+        if missing_fields:
+            payload = None
     if payload:
         status = str(payload.get("status", "UNSPECIFIED"))
         summary = str(payload.get("summary", "No structured summary supplied."))

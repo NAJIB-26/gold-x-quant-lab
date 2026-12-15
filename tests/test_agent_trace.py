@@ -42,6 +42,11 @@ class AgentTraceTests(unittest.TestCase):
         self.assertEqual(result["decision"], "UNSTRUCTURED_OUTPUT")
         self.assertTrue(result["blocking_reasons"])
 
+    def test_gate_json_requires_status_and_summary(self):
+        result = normalize_agent_output("Data Engineer", '{"metrics": {}}')
+        self.assertEqual(result["decision"], "UNSTRUCTURED_OUTPUT")
+        self.assertTrue(result["blocking_reasons"])
+
 
 if __name__ == "__main__":
     unittest.main()
