@@ -38,6 +38,8 @@ def _now() -> str:
 def _redact(value: Any) -> str:
     text = str(value)
     text = re.sub(r"sk-or-v1-[A-Za-z0-9]+", "[REDACTED_OPENROUTER_KEY]", text)
+    text = re.sub(r"gsk_[A-Za-z0-9_-]+", "[REDACTED_GROQ_KEY]", text)
+    text = re.sub(r"sk-proj-[A-Za-z0-9_-]+", "[REDACTED_OPENAI_KEY]", text)
     return re.sub(r"Bearer\s+\S+", "Bearer [REDACTED]", text, flags=re.IGNORECASE)
 
 
@@ -305,6 +307,7 @@ def run_checkpointed_crew(
                 "checkpoints": checkpoints,
                 "failed_agent": manifest["failed_agent"],
                 "failed_stage": index,
+                "failure_reason": failure["error"],
             }
 
     return {

@@ -25,7 +25,7 @@ from llm_router import build_llm, configured_provider_names, provider_requiremen
 from runtime_config import llm_configuration_snapshot, load_runtime_secrets, secret_typo_hints
 from tasks import build_tasks
 
-APP_REVISION = "agent-contract-v2"
+APP_REVISION = "checkpoint-diagnostics-v3"
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -36,6 +36,8 @@ def _redact_text(value: str) -> str:
     """Remove common credential forms before writing runtime output to disk."""
     text = str(value)
     text = re.sub(r"sk-or-v1-[A-Za-z0-9]+", "[REDACTED_OPENROUTER_KEY]", text)
+    text = re.sub(r"gsk_[A-Za-z0-9_-]+", "[REDACTED_GROQ_KEY]", text)
+    text = re.sub(r"sk-proj-[A-Za-z0-9_-]+", "[REDACTED_OPENAI_KEY]", text)
     text = re.sub(r"Bearer\s+\S+", "Bearer [REDACTED]", text, flags=re.IGNORECASE)
     return text
 
@@ -407,7 +409,8 @@ if start_run or resume_run:
                 status=run_status,
                 controls=selected_controls.to_dict(),
                 error=(
-                    f"Checkpoint failed at {runner_result.get('failed_agent')}"
+                    f"Checkpoint failed at {runner_result.get('failed_agent')}: "
+                    f"{runner_result.get('failure_reason', 'No exception detail available')}"
                     if runner_result.get("failed_agent")
                     else None
                 ),
@@ -417,6 +420,10 @@ if start_run or resume_run:
                     f"Run stopped at {runner_result['failed_agent']} (stage {runner_result.get('failed_stage')}). "
                     "Earlier completed checkpoints were preserved; resume is available."
                 )
+                failure_reason = runner_result.get("failure_reason")
+                if failure_reason:
+                    with st.expander("Failure details (credentials redacted)", expanded=True):
+                        st.code(_redact_text(failure_reason), language="text")
             elif failed_agents:
                 st.warning(f"Run archived as DEGRADED: {len(failed_agents)} agent(s) failed the output contract.")
             else:

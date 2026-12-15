@@ -20,7 +20,7 @@ class FakeCrew:
         role = self.agent.role
         if role == "Agent 2" and FakeCrew.fail_once:
             FakeCrew.fail_once = False
-            raise RuntimeError("simulated provider failure")
+            raise RuntimeError("simulated provider failure gsk_abcdefghijklmnopqrstuvwxyz123456")
         payload = {
             "status": "PASS",
             "summary": f"completed {role}",
@@ -47,6 +47,9 @@ class CheckpointRunnerTests(unittest.TestCase):
             )
             self.assertEqual("FAILED", first["status"])
             self.assertEqual("Agent 2", first["failed_agent"])
+            self.assertIn("simulated provider failure", first["failure_reason"])
+            self.assertIn("[REDACTED_GROQ_KEY]", first["failure_reason"])
+            self.assertNotIn("gsk_abcdefghijklmnopqrstuvwxyz123456", first["failure_reason"])
             self.assertTrue((root / "streamlit_test_run/checkpoints/01_economist.json").exists())
             self.assertEqual("Agent 2", latest_resumable_run(root)["failed_agent"])
 
