@@ -25,6 +25,8 @@ from llm_router import build_llm, configured_provider_names
 from runtime_config import llm_configuration_snapshot, load_runtime_secrets
 from tasks import build_tasks
 
+APP_REVISION = "agent-contract-v1"
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 ARTIFACTS_ROOT = Path(os.getenv("GOLD_X_QUANT_ARTIFACTS_ROOT", PROJECT_ROOT / "artifacts"))
@@ -250,6 +252,7 @@ load_runtime_secrets()
 
 st.title("Gold X Quant Lab")
 st.caption("Institutional-style, research-only XAU/USD quant workflow")
+st.caption(f"Application revision: `{APP_REVISION}`")
 st.warning(
     "EXPERIMENTAL RESEARCH ONLY — PAPER SIMULATION — NO LIVE EXECUTION. "
     "BUY/SELL/HOLD outputs are not investment advice or live orders."
