@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Union
 
@@ -18,6 +20,8 @@ DEFAULT_OPENROUTER_MODEL = "auto"
 OPENROUTER_MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
 DEFAULT_MAX_TOOL_ROUNDS = 4
 DEFAULT_MAX_FREE_MODELS = 5
+MAX_PROVIDER_RETRIES = 2
+MAX_RETRY_DELAY_SECONDS = 30
 NON_CHAT_MODEL_MARKERS = (
     "whisper", "guard", "tts", "playai", "speech", "transcribe",
     "embedding", "moderation", "safety",
@@ -334,6 +338,29 @@ def _response_detail(response: requests.Response) -> str:
     return text[:800].replace("\n", " ")
 
 
+def _retry_delay(response: requests.Response, attempt: int) -> float | None:
+    """Return a bounded delay only when a retry is likely to recover."""
+    if response.status_code not in RETRYABLE_STATUS:
+        return None
+    headers = getattr(response, "headers", {}) or {}
+    raw_delay = headers.get("Retry-After")
+    try:
+        delay = float(raw_delay) if raw_delay is not None else None
+    except (TypeError, ValueError):
+        delay = None
+    if delay is None:
+        detail = _response_detail(response)
+        match = re.search(r"(?:try again in|retry after)\s+(\d+(?:\.\d+)?)\s*s", detail, re.IGNORECASE)
+        if match:
+            delay = float(match.group(1))
+        elif response.status_code == 429:
+            # Avoid wasting retries on daily quotas and generic exhausted limits.
+            return None
+        else:
+            delay = min(2 ** attempt, 8)
+    return min(max(delay, 0.0), MAX_RETRY_DELAY_SECONDS)
+
+
 class FallbackLLM(BaseLLM):
     def __init__(self, temperature: float = 0.0, timeout: int = 90):
         super().__init__(model="multi-provider-fallback", temperature=temperature)
@@ -432,18 +459,23 @@ class FallbackLLM(BaseLLM):
                 payload["tools"] = tools
                 if tool_choice is not None and round_number == 0:
                     payload["tool_choice"] = tool_choice
-            try:
-                response = requests.post(
-                    _provider_endpoint(provider),
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json=payload,
-                    timeout=self.timeout,
-                )
-            except requests.RequestException as exc:
-                raise ProviderFailure(f"{provider.name}:RequestException:{exc}") from exc
+            for attempt in range(MAX_PROVIDER_RETRIES + 1):
+                try:
+                    response = requests.post(
+                        _provider_endpoint(provider),
+                        headers={
+                            "Authorization": f"Bearer {api_key}",
+                            "Content-Type": "application/json",
+                        },
+                        json=payload,
+                        timeout=self.timeout,
+                    )
+                except requests.RequestException as exc:
+                    raise ProviderFailure(f"{provider.name}:RequestException:{exc}") from exc
+                delay = _retry_delay(response, attempt) if attempt < MAX_PROVIDER_RETRIES else None
+                if delay is None:
+                    break
+                time.sleep(delay)
 
             if response.status_code >= 400:
                 category = "retryable" if response.status_code in RETRYABLE_STATUS else "non_retryable"

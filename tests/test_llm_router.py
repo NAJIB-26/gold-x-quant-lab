@@ -9,10 +9,11 @@ from llm_router import FallbackLLM, _free_openrouter_models, provider_supports_t
 
 
 class FakeResponse:
-    def __init__(self, status_code, payload):
+    def __init__(self, status_code, payload, headers=None):
         self.status_code = status_code
         self._payload = payload
         self.text = json.dumps(payload)
+        self.headers = headers or {}
 
     def json(self):
         return self._payload
@@ -177,6 +178,25 @@ class LLMRouterTests(unittest.TestCase):
         self.assertEqual("groq", llm.last_provider)
         self.assertEqual({"type": "function", "function": {"name": "echo"}}, post.call_args_list[0].kwargs["json"]["tool_choice"])
         self.assertNotIn("tool_choice", post.call_args_list[1].kwargs["json"])
+
+    def test_groq_retries_tpm_limit_after_provider_wait_hint(self):
+        os.environ["LLM_PROVIDER_ORDER"] = "groq"
+        os.environ["GROQ_API_KEY"] = "test-groq"
+        os.environ["MODEL_GROQ"] = "openai/gpt-oss-20b"
+        responses = [
+            FakeResponse(429, {"error": {"message": "Rate limit reached. Please try again in 3.96s."}}),
+            FakeResponse(200, {"choices": [{"message": {"content": "LLM_OK"}}]}),
+        ]
+        with patch("llm_router.requests.post", side_effect=responses) as post, patch(
+            "llm_router.time.sleep"
+        ) as sleep:
+            llm = FallbackLLM(timeout=10)
+            result = llm.call("Reply with exactly: LLM_OK")
+
+        self.assertEqual("LLM_OK", result)
+        self.assertEqual("groq", llm.last_provider)
+        self.assertEqual(2, post.call_count)
+        sleep.assert_called_once_with(3.96)
 
     def test_router_rotates_free_models_after_retryable_failure(self):
         catalog = FakeResponse(200, {"data": [
