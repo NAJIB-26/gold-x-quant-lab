@@ -347,12 +347,49 @@ st.write(
 
 preflight = tools_preflight()
 can_run = not missing_data and bool(providers) and preflight["ok"]
-if not preflight["ok"]:
-    st.error(preflight["message"])
-    st.caption(
-        "Configured providers: " + (", ".join(preflight["configured"]) or "none")
-        + " | Tool-capable providers: none"
-    )
+if preflight["ok"]:
+    st.success("فحص الإعدادات الأولي جاهز: يوجد مزود مؤهل لاستدعاء الأدوات.")
+else:
+    st.error("تعذر اجتياز فحص إعدادات الأدوات؛ راجع سبب كل مزود والإجراء المقترح أدناه.")
+provider_status_labels = {
+    "READY": "مؤهل — لم يُختبر حيًا",
+    "MISSING_KEY": "مفتاح المزود مفقود",
+    "MISSING_MODEL": "معرّف النموذج مفقود",
+    "MISSING_KEY_AND_MODEL": "المفتاح والنموذج مفقودان",
+    "NON_CHAT_MODEL": "النموذج ليس نموذج محادثة",
+    "UNSUPPORTED_TOOL_CALLING": "استدعاء الأدوات غير مدعوم لهذا المزود",
+    "UNKNOWN_PROVIDER": "اسم مزود غير معروف",
+}
+provider_reason_labels = {
+    "READY": "الإعداد مؤهل مبدئيًا؛ لم يتم التحقق من صلاحية المفتاح أو توفر النموذج لدى المزود.",
+    "MISSING_KEY": "أضف مفتاح المزود إلى إعدادات Secrets. لا تُعرض قيمة المفتاح هنا.",
+    "MISSING_MODEL": "أضف معرّف نموذج محادثة متاح لهذا الحساب.",
+    "MISSING_KEY_AND_MODEL": "أضف مفتاح المزود ومعرّف نموذج محادثة متاح.",
+    "NON_CHAT_MODEL": "اختر نموذج محادثة بدل نموذج صوت أو Guard أو Embedding أو مهمة غير محادثية.",
+    "UNSUPPORTED_TOOL_CALLING": "اختر مزودًا آخر؛ موائم LLM الحالي لا يفعّل استدعاء الأدوات لهذا المزود.",
+    "UNKNOWN_PROVIDER": "صحح اسم المزود في LLM_PROVIDER_ORDER إلى اسم مدعوم.",
+}
+preflight_rows = [
+    {
+        "المزود": item.get("provider", "غير معروف"),
+        "النموذج": item.get("model") or "غير محدد",
+        "المفتاح": "موجود" if item.get("key_configured") else "مفقود",
+        "دعم الأدوات": "نعم" if item.get("supports_tools") else "لا",
+        "حالة الفحص": provider_status_labels.get(item.get("status"), item.get("status", "غير معروف")),
+        "السبب / الإجراء التالي": provider_reason_labels.get(
+            item.get("status"), item.get("reason", "لا يتوفر تشخيص إضافي.")
+        ),
+    }
+    for item in preflight.get("providers", [])
+]
+if preflight_rows:
+    st.markdown("**تفاصيل حالة كل مزود**")
+    st.dataframe(preflight_rows, hide_index=True, width="stretch")
+st.caption(
+    "يفحص Preflight وجود الإعدادات ودعم موائم الأدوات فقط؛ ولا يتحقق من صلاحية المفتاح أو "
+    "إتاحة النموذج لهذا الحساب أو توفر الخدمة أو الحصة. استخدم «Test LLM connection» "
+    "لاختبار اتصال نصي حي."
+)
 if missing_data or not providers:
     st.warning(
         "The crew is blocked until the missing resources are added. "

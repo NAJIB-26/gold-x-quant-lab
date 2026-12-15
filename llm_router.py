@@ -119,18 +119,79 @@ def tool_capable_provider_names() -> list[str]:
 
 
 def tools_preflight() -> dict[str, Any]:
+    order = [item.strip().lower() for item in os.getenv("LLM_PROVIDER_ORDER", "openrouter").split(",") if item.strip()]
+    diagnostics: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for name in order:
+        if name in seen:
+            continue
+        seen.add(name)
+        provider = PROVIDERS.get(name)
+        if provider is None:
+            diagnostics.append({
+                "provider": name,
+                "status": "UNKNOWN_PROVIDER",
+                "reason": "This provider name is not supported by the application.",
+                "key_configured": False,
+                "model_configured": False,
+                "supports_tools": False,
+            })
+            continue
+
+        key_configured = provider.local or bool(
+            provider.key_env and os.getenv(provider.key_env, "").strip()
+        )
+        model = (os.getenv(provider.model_env, "").strip() or provider.default_model)
+        model_configured = bool(model)
+        if not key_configured and not model_configured:
+            status = "MISSING_KEY_AND_MODEL"
+            reason = "Add the provider credential and model identifier."
+        elif not key_configured:
+            status = "MISSING_KEY"
+            reason = "Add the provider credential; its value is never shown here."
+        elif not model_configured:
+            status = "MISSING_MODEL"
+            reason = f"Set {provider.model_env} to a chat model available to this account."
+        elif _looks_like_non_chat_model(model):
+            status = "NON_CHAT_MODEL"
+            reason = "The configured model appears to be for audio, guard, embedding, or another non-chat task."
+        elif not provider.supports_tools:
+            status = "UNSUPPORTED_TOOL_CALLING"
+            reason = "This provider is not enabled for tool calling by the current adapter."
+        else:
+            status = "READY"
+            reason = "Configuration is eligible for tool calling; live credentials and model access are not verified."
+
+        diagnostics.append({
+            "provider": name,
+            "model": model,
+            "status": status,
+            "reason": reason,
+            "key_configured": key_configured,
+            "model_configured": model_configured,
+            "supports_tools": provider.supports_tools,
+        })
+
     configured = configured_provider_names()
     capable = tool_capable_provider_names()
     ok = bool(capable)
+    if ok:
+        overall_status = "READY"
+        message = "At least one configured provider is eligible for tool calling; live access has not been tested."
+    elif not configured:
+        overall_status = "NO_PROVIDER_CONFIGURED"
+        message = "No provider has both a usable credential and model configured."
+    else:
+        overall_status = "NO_TOOL_PROVIDER"
+        message = "Configured providers are missing tool support or use a non-chat model."
     return {
         "ok": ok,
-        "status": "READY" if ok else "NO_TOOL_PROVIDER",
+        "status": overall_status,
         "configured": configured,
         "tool_capable": capable,
-        "message": (
-            "At least one configured chat provider supports tool calling."
-            if ok else "No configured tool-capable LLM provider; configure a chat model with tool support."
-        ),
+        "providers": diagnostics,
+        "message": message,
+        "live_access_verified": False,
     }
 
 

@@ -33,6 +33,8 @@ class LLMRouterTests(unittest.TestCase):
                 "OPENROUTER_MAX_FREE_MODELS",
                 "GROQ_API_KEY",
                 "MODEL_GROQ",
+                "GEMINI_API_KEY",
+                "MODEL_GEMINI",
             )
         }
         os.environ["OPENROUTER_API_KEY"] = "test-key"
@@ -70,6 +72,55 @@ class LLMRouterTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual("READY", result["status"])
         self.assertEqual(["groq"], result["tool_capable"])
+        groq = result["providers"][0]
+        self.assertEqual("READY", groq["status"])
+        self.assertTrue(groq["key_configured"])
+        self.assertEqual("llama-3.3-70b-versatile", groq["model"])
+        self.assertFalse(result["live_access_verified"])
+        self.assertNotIn("test-groq", json.dumps(result))
+
+    def test_tools_preflight_reports_missing_key_without_exposing_value(self):
+        os.environ["LLM_PROVIDER_ORDER"] = "groq"
+        os.environ["GROQ_API_KEY"] = ""
+        os.environ["MODEL_GROQ"] = "llama-3.3-70b-versatile"
+        result = tools_preflight()
+        self.assertFalse(result["ok"])
+        self.assertEqual("NO_PROVIDER_CONFIGURED", result["status"])
+        self.assertEqual("MISSING_KEY", result["providers"][0]["status"])
+        self.assertFalse(result["providers"][0]["key_configured"])
+        self.assertNotIn("GROQ_API_KEY_VALUE", json.dumps(result))
+
+    def test_tools_preflight_reports_missing_model(self):
+        os.environ["LLM_PROVIDER_ORDER"] = "groq"
+        os.environ["GROQ_API_KEY"] = "test-groq"
+        os.environ["MODEL_GROQ"] = ""
+        result = tools_preflight()
+        self.assertFalse(result["ok"])
+        self.assertEqual("NO_PROVIDER_CONFIGURED", result["status"])
+        self.assertEqual("MISSING_MODEL", result["providers"][0]["status"])
+        self.assertIn("MODEL_GROQ", result["providers"][0]["reason"])
+
+    def test_tools_preflight_reports_both_key_and_model_missing(self):
+        os.environ["LLM_PROVIDER_ORDER"] = "groq"
+        os.environ["GROQ_API_KEY"] = ""
+        os.environ["MODEL_GROQ"] = ""
+        result = tools_preflight()
+        self.assertEqual("MISSING_KEY_AND_MODEL", result["providers"][0]["status"])
+
+    def test_tools_preflight_reports_unsupported_provider_tool_adapter(self):
+        os.environ["LLM_PROVIDER_ORDER"] = "gemini"
+        os.environ["GEMINI_API_KEY"] = "test-gemini"
+        os.environ["MODEL_GEMINI"] = "gemini-2.5-flash"
+        result = tools_preflight()
+        self.assertFalse(result["ok"])
+        self.assertEqual("NO_TOOL_PROVIDER", result["status"])
+        self.assertEqual("UNSUPPORTED_TOOL_CALLING", result["providers"][0]["status"])
+
+    def test_tools_preflight_reports_unknown_provider(self):
+        os.environ["LLM_PROVIDER_ORDER"] = "typo-provider"
+        result = tools_preflight()
+        self.assertEqual("NO_PROVIDER_CONFIGURED", result["status"])
+        self.assertEqual("UNKNOWN_PROVIDER", result["providers"][0]["status"])
 
     def test_tools_preflight_rejects_non_chat_groq_model(self):
         os.environ["LLM_PROVIDER_ORDER"] = "groq"
@@ -78,6 +129,21 @@ class LLMRouterTests(unittest.TestCase):
         result = tools_preflight()
         self.assertFalse(result["ok"])
         self.assertEqual("NO_TOOL_PROVIDER", result["status"])
+        self.assertEqual("NON_CHAT_MODEL", result["providers"][0]["status"])
+
+    def test_tools_preflight_uses_later_tool_capable_fallback(self):
+        os.environ["LLM_PROVIDER_ORDER"] = "gemini,groq"
+        os.environ["GEMINI_API_KEY"] = "test-gemini"
+        os.environ["MODEL_GEMINI"] = "gemini-2.5-flash"
+        os.environ["GROQ_API_KEY"] = "test-groq"
+        os.environ["MODEL_GROQ"] = "llama-3.3-70b-versatile"
+        result = tools_preflight()
+        self.assertTrue(result["ok"])
+        self.assertEqual(["groq"], result["tool_capable"])
+        self.assertEqual(
+            ["UNSUPPORTED_TOOL_CALLING", "READY"],
+            [item["status"] for item in result["providers"]],
+        )
 
     def test_groq_tool_round_trip_executes_and_returns_tool_result(self):
         os.environ["LLM_PROVIDER_ORDER"] = "groq,openrouter"

@@ -14,15 +14,22 @@ APP = ROOT / "app.py"
 
 
 class StreamlitDashboardIntegrationTests(unittest.TestCase):
-    PROVIDER_KEYS = (
+    ENV_KEYS = (
+        "LLM_PROVIDER_ORDER",
         "OPENROUTER_API_KEY",
+        "MODEL_OPENROUTER",
         "OPENAI_API_KEY",
         "GEMINI_API_KEY",
+        "MODEL_GEMINI",
         "GOOGLE_API_KEY",
         "GROQ_API_KEY",
+        "MODEL_GROQ",
         "CEREBRAS_API_KEY",
+        "MODEL_CEREBRAS",
         "FCC_API_KEY",
+        "MODEL_FCC",
         "OLLAMA_API_KEY",
+        "MODEL_OLLAMA",
         "FRED_API_KEY",
         "TWELVE_DATA_API_KEY",
     )
@@ -31,13 +38,19 @@ class StreamlitDashboardIntegrationTests(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.original_cwd = os.getcwd()
         os.chdir(self.temp_dir.name)
-        for key in self.PROVIDER_KEYS:
+        self.original_env = {key: os.environ.get(key) for key in self.ENV_KEYS}
+        for key in self.ENV_KEYS:
             os.environ.pop(key, None)
         os.environ["GOLD_X_QUANT_ARTIFACTS_ROOT"] = str(Path(self.temp_dir.name) / "artifacts")
 
     def tearDown(self) -> None:
         os.chdir(self.original_cwd)
         os.environ.pop("GOLD_X_QUANT_ARTIFACTS_ROOT", None)
+        for key, value in self.original_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         self.temp_dir.cleanup()
 
     def _run_app(self) -> AppTest:
@@ -72,6 +85,36 @@ class StreamlitDashboardIntegrationTests(unittest.TestCase):
             ["Build safe monitoring snapshot", "Refresh Actions status"],
             [button.label for button in app.tabs[5].button],
         )
+
+    def test_preflight_provider_diagnostic_is_visible_without_secret_values(self):
+        app = self._run_app()
+
+        self.assertEqual([], list(app.exception))
+        self.assertEqual(1, len(app.dataframe))
+        rows = app.dataframe[0].value.to_dict("records")
+        self.assertEqual(1, len(rows))
+        self.assertEqual("openrouter", rows[0]["المزود"])
+        self.assertEqual("auto", rows[0]["النموذج"])
+        self.assertEqual("مفقود", rows[0]["المفتاح"])
+        self.assertEqual("مفتاح المزود مفقود", rows[0]["حالة الفحص"])
+        self.assertIn("لا تُعرض قيمة المفتاح", rows[0]["السبب / الإجراء التالي"])
+        self.assertTrue(
+            any("لا يتحقق من صلاحية المفتاح" in item.value for item in app.caption)
+        )
+
+    def test_preflight_displays_non_chat_model_diagnostic_and_next_step(self):
+        os.environ["LLM_PROVIDER_ORDER"] = "groq"
+        os.environ["GROQ_API_KEY"] = "test-groq-secret"
+        os.environ["MODEL_GROQ"] = "whisper-large-v3"
+
+        app = self._run_app()
+
+        self.assertEqual([], list(app.exception))
+        rows = app.dataframe[0].value.to_dict("records")
+        self.assertEqual("groq", rows[0]["المزود"])
+        self.assertEqual("النموذج ليس نموذج محادثة", rows[0]["حالة الفحص"])
+        self.assertIn("اختر نموذج محادثة", rows[0]["السبب / الإجراء التالي"])
+        self.assertNotIn("test-groq-secret", str(rows))
 
     def test_operator_console_builds_isolated_blocked_report(self):
         app = self._run_app()
