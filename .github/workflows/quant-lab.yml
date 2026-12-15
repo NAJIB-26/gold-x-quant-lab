@@ -28,7 +28,7 @@ jobs:
       # Gemini remains opt-in until its native thought-signature adapter is ready.
       LLM_PROVIDER_ORDER: ${{ vars.LLM_PROVIDER_ORDER || 'groq,openrouter' }}
       MODEL_GEMINI: ${{ vars.MODEL_GEMINI }}
-      MODEL_GROQ: ${{ vars.MODEL_GROQ || 'llama-3.3-70b-versatile' }}
+      MODEL_GROQ: ${{ vars.MODEL_GROQ || 'openai/gpt-oss-20b' }}
       LLM_MAX_INPUT_CHARS: ${{ vars.LLM_MAX_INPUT_CHARS || '24000' }}
       LLM_MAX_OUTPUT_TOKENS: ${{ vars.LLM_MAX_OUTPUT_TOKENS || '4096' }}
       LLM_MAX_TOOL_ROUNDS: ${{ vars.LLM_MAX_TOOL_ROUNDS || '4' }}

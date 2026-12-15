@@ -14,6 +14,7 @@ from typing import Any, Callable
 from crewai import Crew, Process
 
 from agent_trace import _parse_payload
+from gate_results import validate_gate_result
 
 AGENT_KEYS = (
     "economist",
@@ -25,6 +26,14 @@ AGENT_KEYS = (
     "devil",
     "cio",
 )
+GATE_EXPECTATIONS = {
+    "data_engineer": "DATA_GATE",
+    "auditor": "AUDIT_GATE",
+    "trader": "TRADING_GATE",
+    "risk": "RISK_GATE",
+    "devil": "STRESS_GATE",
+    "cio": "CIO_GATE",
+}
 
 
 class ResumeBlocked(RuntimeError):
@@ -236,6 +245,18 @@ def run_checkpointed_crew(
                 raise ResumeBlocked(f"{agent_key}: empty output")
             if index > 1 and parsed is None:
                 raise ResumeBlocked(f"{agent_key}: output was not valid JSON")
+            expected_gate = GATE_EXPECTATIONS.get(agent_key)
+            if expected_gate:
+                # The orchestrator, not the LLM, owns the authoritative run id.
+                parsed["run_id"] = run_id
+                validation_errors = validate_gate_result(
+                    parsed or {}, expected_gate=expected_gate
+                )
+                if validation_errors:
+                    raise ValueError(
+                        f"{agent_key}: output failed {expected_gate} validation: "
+                        + "; ".join(validation_errors)
+                    )
             output: Any = parsed if parsed is not None else {"summary": raw, "output_kind": "text"}
             checkpoint = {
                 "schema_version": "agent_checkpoint_v1",

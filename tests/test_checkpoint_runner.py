@@ -21,14 +21,29 @@ class FakeCrew:
         if role == "Agent 2" and FakeCrew.fail_once:
             FakeCrew.fail_once = False
             raise RuntimeError("simulated provider failure gsk_abcdefghijklmnopqrstuvwxyz123456")
-        payload = {
-            "status": "PASS",
-            "summary": f"completed {role}",
-            "evidence": [{"description": f"evidence from {role}"}],
-            "metrics": {},
-            "blocking_reasons": [],
-            "resource_requests": [],
-        }
+        gate = {
+            "Agent 2": "DATA_GATE",
+            "Agent 4": "AUDIT_GATE",
+            "Agent 5": "TRADING_GATE",
+            "Agent 6": "RISK_GATE",
+            "Agent 7": "STRESS_GATE",
+            "Agent 8": "CIO_GATE",
+        }.get(role)
+        payload = {"summary": f"completed {role}"}
+        if gate:
+            payload = {
+                "schema_version": "1.0",
+                "gate": gate,
+                "status": "PASS",
+                "generated_at_utc": "2026-12-16T00:00:00Z",
+                "run_id": "unit-run",
+                "summary": f"completed {role}",
+                "metrics": {},
+                "thresholds": {},
+                "evidence": [{"type": "dataset", "description": f"evidence from {role}"}],
+                "blocking_reasons": [],
+                "resource_requests": [],
+            }
         return SimpleNamespace(tasks_output=[SimpleNamespace(raw=json.dumps(payload))])
 
 
@@ -64,6 +79,50 @@ class CheckpointRunnerTests(unittest.TestCase):
             manifest = json.loads((root / "streamlit_test_run/run_manifest.json").read_text())
             self.assertEqual(8, manifest["last_successful_task"])
             self.assertFalse(manifest["resume_allowed"])
+
+    def test_data_engineer_checkpoint_rejects_wrong_gate_schema(self):
+        class WrongDataGateCrew:
+            def __init__(self, agents, tasks, **kwargs):
+                self.agent = agents[0]
+
+            def kickoff(self):
+                if self.agent.role == "Agent 1":
+                    payload = {"summary": "completed Economist"}
+                else:
+                    payload = {
+                        "schema_version": "1.0",
+                        "gate": "AUDIT_GATE",
+                        "status": "PASS",
+                        "generated_at_utc": "2026-12-16T00:00:00Z",
+                        "run_id": "unit-run",
+                        "summary": "Wrong gate for Data Engineer.",
+                        "metrics": {},
+                        "thresholds": {},
+                        "evidence": [{"type": "dataset", "description": "test evidence"}],
+                        "blocking_reasons": [],
+                        "resource_requests": [],
+                    }
+                return SimpleNamespace(tasks_output=[SimpleNamespace(raw=json.dumps(payload))])
+
+        agents = {key: SimpleNamespace(role=f"Agent {index}") for index, key in enumerate(AGENT_KEYS, start=1)}
+        tasks = [SimpleNamespace(agent=agents[key], description=f"task {index}", context=[])
+                 for index, key in enumerate(AGENT_KEYS, start=1)]
+        with tempfile.TemporaryDirectory() as directory, patch("checkpoint_runner.Crew", WrongDataGateCrew):
+            root = Path(directory)
+            result = run_checkpointed_crew(
+                agents=agents,
+                tasks=tasks,
+                artifacts_root=root,
+                run_id="streamlit_wrong_data_gate",
+            )
+
+            self.assertEqual("FAILED", result["status"])
+            self.assertEqual("Agent 2", result["failed_agent"])
+            self.assertIn("expected gate DATA_GATE, got AUDIT_GATE", result["failure_reason"])
+            failed_checkpoint = json.loads(
+                (root / "streamlit_wrong_data_gate/checkpoints/02_data_engineer.json").read_text()
+            )
+            self.assertEqual("FAILED", failed_checkpoint["status"])
 
 
 if __name__ == "__main__":
