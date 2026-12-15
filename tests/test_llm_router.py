@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import requests
 
-from llm_router import FallbackLLM, _free_openrouter_models
+from llm_router import FallbackLLM, _free_openrouter_models, provider_supports_tools, tools_preflight
 
 
 class FakeResponse:
@@ -31,6 +31,8 @@ class LLMRouterTests(unittest.TestCase):
                 "MODEL_OPENROUTER",
                 "LLM_PROVIDER_ORDER",
                 "OPENROUTER_MAX_FREE_MODELS",
+                "GROQ_API_KEY",
+                "MODEL_GROQ",
             )
         }
         os.environ["OPENROUTER_API_KEY"] = "test-key"
@@ -48,12 +50,67 @@ class LLMRouterTests(unittest.TestCase):
     def test_free_catalog_filters_pricing_and_tool_support(self):
         catalog = FakeResponse(200, {"data": [
             {"id": "paid/model", "pricing": {"prompt": "0.1", "completion": "0.1"}, "supported_parameters": ["tools"]},
-            {"id": "free/no-tools", "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": []},
+            {"id": "free/no-tools", "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tool_choice"]},
             {"id": "free/tools", "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools"]},
         ]})
         with patch("llm_router.requests.get", return_value=catalog):
             self.assertEqual(["free/tools"], _free_openrouter_models("test-key", tools_requested=True, timeout=10))
             self.assertEqual(["free/no-tools", "free/tools"], _free_openrouter_models("test-key", tools_requested=False, timeout=10))
+
+    def test_groq_chat_model_supports_tools_but_asr_and_guard_models_do_not(self):
+        self.assertTrue(provider_supports_tools("groq", "llama-3.3-70b-versatile"))
+        self.assertFalse(provider_supports_tools("groq", "whisper-large-v3"))
+        self.assertFalse(provider_supports_tools("groq", "meta-llama/llama-guard-4-12b"))
+
+    def test_tools_preflight_ready_for_groq_chat_model(self):
+        os.environ["LLM_PROVIDER_ORDER"] = "groq"
+        os.environ["GROQ_API_KEY"] = "test-groq"
+        os.environ["MODEL_GROQ"] = "llama-3.3-70b-versatile"
+        result = tools_preflight()
+        self.assertTrue(result["ok"])
+        self.assertEqual("READY", result["status"])
+        self.assertEqual(["groq"], result["tool_capable"])
+
+    def test_tools_preflight_rejects_non_chat_groq_model(self):
+        os.environ["LLM_PROVIDER_ORDER"] = "groq"
+        os.environ["GROQ_API_KEY"] = "test-groq"
+        os.environ["MODEL_GROQ"] = "whisper-large-v3"
+        result = tools_preflight()
+        self.assertFalse(result["ok"])
+        self.assertEqual("NO_TOOL_PROVIDER", result["status"])
+
+    def test_groq_tool_round_trip_executes_and_returns_tool_result(self):
+        os.environ["LLM_PROVIDER_ORDER"] = "groq,openrouter"
+        os.environ["GROQ_API_KEY"] = "test-groq"
+        os.environ["MODEL_GROQ"] = "llama-3.3-70b-versatile"
+        responses = [
+            FakeResponse(200, {"id": "first", "model": "llama-3.3-70b-versatile", "choices": [{
+                "message": {"role": "assistant", "content": None, "tool_calls": [{
+                    "id": "call-1", "type": "function", "function": {
+                        "name": "echo", "arguments": "{\"value\":\"ok\"}"
+                    }
+                }]}
+            }]}),
+            FakeResponse(200, {"id": "second", "model": "llama-3.3-70b-versatile", "choices": [{
+                "message": {"role": "assistant", "content": "done"}
+            }]})
+        ]
+        calls = []
+        def echo(value):
+            calls.append(value)
+            return value
+        with patch("llm_router.requests.post", side_effect=responses) as post:
+            llm = FallbackLLM(timeout=10)
+            result = llm.call(
+                "do it", tools=[{"type": "function", "function": {"name": "echo"}}],
+                available_functions={"echo": echo},
+                tool_choice={"type": "function", "function": {"name": "echo"}},
+            )
+        self.assertEqual("done", result)
+        self.assertEqual(["ok"], calls)
+        self.assertEqual("groq", llm.last_provider)
+        self.assertEqual({"type": "function", "function": {"name": "echo"}}, post.call_args_list[0].kwargs["json"]["tool_choice"])
+        self.assertNotIn("tool_choice", post.call_args_list[1].kwargs["json"])
 
     def test_router_rotates_free_models_after_retryable_failure(self):
         catalog = FakeResponse(200, {"data": [

@@ -18,6 +18,10 @@ DEFAULT_OPENROUTER_MODEL = "auto"
 OPENROUTER_MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
 DEFAULT_MAX_TOOL_ROUNDS = 4
 DEFAULT_MAX_FREE_MODELS = 5
+NON_CHAT_MODEL_MARKERS = (
+    "whisper", "guard", "tts", "playai", "speech", "transcribe",
+    "embedding", "moderation", "safety",
+)
 
 
 @dataclass(frozen=True)
@@ -42,7 +46,10 @@ PROVIDERS = {
         "MODEL_GEMINI",
         supports_tools=False,
     ),
-    "groq": Provider("groq", "https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY", "MODEL_GROQ"),
+    "groq": Provider(
+        "groq", "https://api.groq.com/openai/v1/chat/completions",
+        "GROQ_API_KEY", "MODEL_GROQ", supports_tools=True,
+    ),
     "openrouter": Provider(
         "openrouter",
         "https://openrouter.ai/api/v1/chat/completions",
@@ -93,6 +100,40 @@ def _is_auto_openrouter_model(model: str | None) -> bool:
     return not model or model.strip().lower() in {"auto", "free", "openrouter/free"}
 
 
+def _looks_like_non_chat_model(model: str | None) -> bool:
+    normalized = (model or "").strip().lower()
+    return any(marker in normalized for marker in NON_CHAT_MODEL_MARKERS)
+
+
+def provider_supports_tools(provider: str, model: str | None = None) -> bool:
+    """Return whether the selected provider/model can serve chat tool calls."""
+    definition = PROVIDERS.get(str(provider).strip().lower())
+    return bool(definition and definition.supports_tools and not _looks_like_non_chat_model(model))
+
+
+def tool_capable_provider_names() -> list[str]:
+    return [
+        item.name for item in _configured_providers()
+        if provider_supports_tools(item.name, os.getenv(item.model_env) or item.default_model)
+    ]
+
+
+def tools_preflight() -> dict[str, Any]:
+    configured = configured_provider_names()
+    capable = tool_capable_provider_names()
+    ok = bool(capable)
+    return {
+        "ok": ok,
+        "status": "READY" if ok else "NO_TOOL_PROVIDER",
+        "configured": configured,
+        "tool_capable": capable,
+        "message": (
+            "At least one configured chat provider supports tool calling."
+            if ok else "No configured tool-capable LLM provider; configure a chat model with tool support."
+        ),
+    }
+
+
 def _free_openrouter_models(
     api_key: str,
     *,
@@ -124,7 +165,7 @@ def _free_openrouter_models(
         if not is_free:
             continue
         supported = item.get("supported_parameters") or []
-        if tools_requested and not ({"tools", "tool_choice"} & set(supported)):
+        if tools_requested and "tools" not in set(supported):
             continue
         candidates.append(str(item["id"]))
     return candidates
@@ -146,6 +187,10 @@ def _openrouter_model_candidates(
         timeout=timeout,
     )
     max_models = max(1, int(os.getenv("OPENROUTER_MAX_FREE_MODELS", str(DEFAULT_MAX_FREE_MODELS))))
+    if tools_requested and not discovered:
+        raise RuntimeError(
+            "RESOURCE_REQUEST: no OpenRouter model with verified tool support was found"
+        )
     return discovered[:max_models] or ["openrouter/free"]
 
 
@@ -259,15 +304,23 @@ class FallbackLLM(BaseLLM):
         # Each provider receives only the original pre-tool conversation. A
         # provider-specific assistant/tool history never crosses this boundary.
         for provider in self.providers:
-            models = (
-                _openrouter_model_candidates(
-                    provider,
-                    tools_requested=bool(tools),
-                    timeout=self.timeout,
+            configured_model = os.getenv(provider.model_env) or provider.default_model
+            if tools and not provider_supports_tools(provider.name, configured_model):
+                self.last_errors.append(f"{provider.name}/{configured_model}:tool_calling_not_supported")
+                continue
+            try:
+                models = (
+                    _openrouter_model_candidates(
+                        provider,
+                        tools_requested=bool(tools),
+                        timeout=self.timeout,
+                    )
+                    if provider.name == "openrouter"
+                    else [configured_model]
                 )
-                if provider.name == "openrouter"
-                else [os.getenv(provider.model_env) or provider.default_model]
-            )
+            except RuntimeError as exc:
+                self.last_errors.append(f"{provider.name}/{configured_model}:{exc}")
+                continue
             for model in models:
                 if not model:
                     continue
@@ -278,6 +331,7 @@ class FallbackLLM(BaseLLM):
                         tools,
                         available_functions,
                         model=model,
+                        tool_choice=kwargs.get("tool_choice"),
                     )
                 except ProviderFailure as exc:
                     self.last_errors.append(f"{provider.name}/{model}:{exc}")
@@ -296,6 +350,7 @@ class FallbackLLM(BaseLLM):
         available_functions: Optional[Dict[str, Any]],
         *,
         model: str,
+        tool_choice: Any = None,
     ) -> Union[str, List[Dict[str, Any]]]:
         if provider.name == "gemini" and tools:
             raise ProviderFailure(
@@ -314,6 +369,8 @@ class FallbackLLM(BaseLLM):
             }
             if tools:
                 payload["tools"] = tools
+                if tool_choice is not None and round_number == 0:
+                    payload["tool_choice"] = tool_choice
             try:
                 response = requests.post(
                     _provider_endpoint(provider),
@@ -381,7 +438,12 @@ class FallbackLLM(BaseLLM):
         raise ProviderFailure(f"{provider.name}:TOOL_ROUND_LIMIT_EXCEEDED:{max_rounds}")
 
     def supports_function_calling(self) -> bool:
-        return bool(self.providers) and self.providers[0].supports_tools
+        return any(
+            provider_supports_tools(
+                item.name, os.getenv(item.model_env) or item.default_model
+            )
+            for item in self.providers
+        )
 
     def supports_stop_words(self) -> bool:
         return False

@@ -21,7 +21,7 @@ from agents import build_agents
 from agent_trace import build_agent_trace
 from checkpoint_runner import ResumeBlocked, latest_resumable_run, run_checkpointed_crew
 from control_config import ControlConfig, advisory_score, apply_model_config, save_control_config
-from llm_router import build_llm, configured_provider_names, provider_requirement_names
+from llm_router import build_llm, configured_provider_names, provider_requirement_names, tools_preflight
 from runtime_config import llm_configuration_snapshot, load_runtime_secrets, secret_typo_hints
 from tasks import build_tasks
 
@@ -345,8 +345,15 @@ st.write(
     "and stress gates pass. Missing real data produces NO-GO."
 )
 
-can_run = not missing_data and bool(providers)
-if not can_run:
+preflight = tools_preflight()
+can_run = not missing_data and bool(providers) and preflight["ok"]
+if not preflight["ok"]:
+    st.error(preflight["message"])
+    st.caption(
+        "Configured providers: " + (", ".join(preflight["configured"]) or "none")
+        + " | Tool-capable providers: none"
+    )
+if missing_data or not providers:
     st.warning(
         "The crew is blocked until the missing resources are added. "
         "No synthetic observations or fabricated results will be used."
