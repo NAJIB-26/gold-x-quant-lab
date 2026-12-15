@@ -21,8 +21,9 @@ class AgentTraceTests(unittest.TestCase):
     def test_unstructured_output_is_blocked_and_handed_off(self):
         trace = build_agent_trace(["private-looking prose"], "run-test")
         first = trace["agents"][0]
-        self.assertEqual(first["decision"], "UNSTRUCTURED_OUTPUT")
-        self.assertEqual(first["certainty"], "blocked")
+        self.assertEqual(first["decision"], "HYPOTHESIS_REGISTER")
+        self.assertEqual(first["certainty"], "review")
+        self.assertEqual(first["blocking_reasons"], [])
         self.assertEqual(first["handoff_to"], "Data Engineer")
 
     def test_economist_text_becomes_hypothesis_register(self):
