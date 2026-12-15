@@ -5,7 +5,13 @@ from unittest.mock import patch
 
 import requests
 
-from llm_router import FallbackLLM, _free_openrouter_models, provider_supports_tools, tools_preflight
+from llm_router import (
+    FallbackLLM,
+    _free_openrouter_models,
+    _normalize_messages,
+    provider_supports_tools,
+    tools_preflight,
+)
 
 
 class FakeResponse:
@@ -36,6 +42,8 @@ class LLMRouterTests(unittest.TestCase):
                 "MODEL_GROQ",
                 "GEMINI_API_KEY",
                 "MODEL_GEMINI",
+                "LLM_MAX_INPUT_CHARS",
+                "LLM_MAX_OUTPUT_TOKENS",
             )
         }
         os.environ["OPENROUTER_API_KEY"] = "test-key"
@@ -183,6 +191,7 @@ class LLMRouterTests(unittest.TestCase):
         os.environ["LLM_PROVIDER_ORDER"] = "groq"
         os.environ["GROQ_API_KEY"] = "test-groq"
         os.environ["MODEL_GROQ"] = "openai/gpt-oss-20b"
+        os.environ["LLM_MAX_OUTPUT_TOKENS"] = "8192"
         responses = [
             FakeResponse(429, {"error": {"message": "Rate limit reached. Please try again in 3.96s."}}),
             FakeResponse(200, {"choices": [{"message": {"content": "LLM_OK"}}]}),
@@ -197,6 +206,27 @@ class LLMRouterTests(unittest.TestCase):
         self.assertEqual("groq", llm.last_provider)
         self.assertEqual(2, post.call_count)
         sleep.assert_called_once_with(3.96)
+        self.assertEqual(2048, post.call_args.kwargs["json"]["max_tokens"])
+
+    def test_message_normalization_enforces_total_char_limit(self):
+        os.environ["LLM_MAX_INPUT_CHARS"] = "100"
+        messages = [
+            {"role": "system", "content": "S" * 1000},
+            {"role": "assistant", "content": "M" * 1000},
+            {"role": "user", "content": "U" * 1000},
+        ]
+        normalized = _normalize_messages(messages)
+        total_chars = sum(len(item.get("content", "")) for item in normalized)
+        self.assertLessEqual(total_chars, 100)
+
+        os.environ["LLM_MAX_INPUT_CHARS"] = "20000"
+        long_messages = [
+            {"role": "system", "content": "S" * 15000},
+            {"role": "assistant", "content": "M" * 15000},
+            {"role": "user", "content": "U" * 15000},
+        ]
+        capped = _normalize_messages(long_messages)
+        self.assertLessEqual(sum(len(item.get("content", "")) for item in capped), 8000)
 
     def test_router_rotates_free_models_after_retryable_failure(self):
         catalog = FakeResponse(200, {"data": [

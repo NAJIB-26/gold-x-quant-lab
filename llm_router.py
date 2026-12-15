@@ -22,6 +22,8 @@ DEFAULT_MAX_TOOL_ROUNDS = 4
 DEFAULT_MAX_FREE_MODELS = 5
 MAX_PROVIDER_RETRIES = 2
 MAX_RETRY_DELAY_SECONDS = 30
+MAX_SAFE_INPUT_CHARS = 8000
+MAX_SAFE_OUTPUT_TOKENS = 2048
 NON_CHAT_MODEL_MARKERS = (
     "whisper", "guard", "tts", "playai", "speech", "transcribe",
     "embedding", "moderation", "safety",
@@ -312,18 +314,55 @@ def _normalize_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             item["content"] = content[:6000] + "\n[context trimmed]\n" + content[-6000:]
         normalized.append(item)
 
-    max_chars = int(os.getenv("LLM_MAX_INPUT_CHARS", "24000"))
-    total = sum(len(str(item.get("content", ""))) for item in normalized)
-    if total > max_chars:
-        for item in normalized[1:-1]:
-            content = item.get("content")
-            if isinstance(content, str) and len(content) > 2000:
-                item["content"] = content[:1000] + "\n[context trimmed]\n" + content[-1000:]
-        total = sum(len(str(item.get("content", ""))) for item in normalized)
-        if total > max_chars and normalized:
-            last = normalized[-1].get("content", "")
-            if isinstance(last, str):
-                normalized[-1]["content"] = last[:max_chars]
+    configured_limit = max(1, int(os.getenv("LLM_MAX_INPUT_CHARS", str(MAX_SAFE_INPUT_CHARS))))
+    max_chars = min(configured_limit, MAX_SAFE_INPUT_CHARS)
+    text_indexes = [
+        index for index, item in enumerate(normalized)
+        if isinstance(item.get("content"), str)
+    ]
+    total = sum(len(normalized[index]["content"]) for index in text_indexes)
+    if total > max_chars and text_indexes:
+        def shorten(text: str, budget: int) -> str:
+            marker = "\n[context trimmed]\n"
+            if len(text) <= budget:
+                return text
+            if budget <= len(marker):
+                return text[:budget]
+            head = (budget - len(marker)) // 2
+            tail = budget - len(marker) - head
+            return text[:head] + marker + (text[-tail:] if tail else "")
+
+        if len(text_indexes) == 1:
+            index = text_indexes[0]
+            normalized[index]["content"] = shorten(normalized[index]["content"], max_chars)
+        else:
+            first_index, last_index = text_indexes[0], text_indexes[-1]
+            middle_indexes = text_indexes[1:-1]
+            middle_reserve = min(max_chars // 10, sum(len(normalized[i]["content"]) for i in middle_indexes))
+            edge_budget = max_chars - middle_reserve
+            first_text = normalized[first_index]["content"]
+            last_text = normalized[last_index]["content"]
+            first_budget = min(len(first_text), edge_budget // 3)
+            last_budget = min(len(last_text), edge_budget - first_budget)
+            spare = edge_budget - first_budget - last_budget
+            if spare:
+                extra = min(len(first_text) - first_budget, spare)
+                first_budget += extra
+                spare -= extra
+                last_budget += min(len(last_text) - last_budget, spare)
+            normalized[first_index]["content"] = shorten(first_text, first_budget)
+            normalized[last_index]["content"] = shorten(last_text, last_budget)
+            middle_budget = max_chars - first_budget - last_budget
+            middle_total = sum(len(normalized[i]["content"]) for i in middle_indexes)
+            remaining = middle_budget
+            for offset, index in enumerate(middle_indexes):
+                text = normalized[index]["content"]
+                budget = remaining if offset == len(middle_indexes) - 1 else min(
+                    len(text), remaining,
+                    middle_budget * len(text) // max(1, middle_total),
+                )
+                normalized[index]["content"] = shorten(text, budget)
+                remaining = max(0, remaining - budget)
     return normalized
 
 
@@ -451,9 +490,12 @@ class FallbackLLM(BaseLLM):
             api_key = os.getenv(provider.key_env, "local") if provider.key_env else "local"
             payload: dict[str, Any] = {
                 "model": model,
-                "messages": session_messages,
+                "messages": _normalize_messages(session_messages),
                 "temperature": self.temperature,
-                "max_tokens": int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "4096")),
+                "max_tokens": min(
+                    max(1, int(os.getenv("LLM_MAX_OUTPUT_TOKENS", str(MAX_SAFE_OUTPUT_TOKENS)))),
+                    MAX_SAFE_OUTPUT_TOKENS,
+                ),
             }
             if tools:
                 payload["tools"] = tools
