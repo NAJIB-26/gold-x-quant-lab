@@ -154,6 +154,25 @@ def configured_provider_names() -> list[str]:
     return [p.name for p in _configured_providers()]
 
 
+def provider_requirement_names() -> list[str]:
+    """Environment names read for each provider listed in LLM_PROVIDER_ORDER.
+
+    Used by the dashboard to explain *why* a provider is not configured
+    (for example a missing MODEL_GROQ or a misspelled key name).
+    """
+    order = os.getenv("LLM_PROVIDER_ORDER", "openrouter")
+    names: list[str] = []
+    for raw_name in order.split(","):
+        provider = PROVIDERS.get(raw_name.strip().lower())
+        if provider is None:
+            continue
+        if provider.model_env not in names:
+            names.append(provider.model_env)
+        if provider.key_env and provider.key_env not in names:
+            names.append(provider.key_env)
+    return names
+
+
 
 def _provider_endpoint(provider: Provider) -> str:
     base_url = os.getenv(provider.base_url_env) if provider.base_url_env else None

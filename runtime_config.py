@@ -48,6 +48,39 @@ def _streamlit_secrets() -> Any:
         return None
 
 
+# Secret names that are easy to mistype in App settings → Secrets. A typo here
+# silently disables a provider (the app reports "No LLM provider ... configured").
+KNOWN_SECRET_TYPOS = {
+    "GROK_API_KEY": "GROQ_API_KEY",
+    "GROK_KEY": "GROQ_API_KEY",
+    "GROQ_KEY": "GROQ_API_KEY",
+    "MODEL_GROK": "MODEL_GROQ",
+    "GROQ_MODEL": "MODEL_GROQ",
+    "OPENROUTER_KEY": "OPENROUTER_API_KEY",
+    "OPEN_ROUTER_API_KEY": "OPENROUTER_API_KEY",
+    "MODEL_OPEN_ROUTER": "MODEL_OPENROUTER",
+    "OPENROUTER_MODEL": "MODEL_OPENROUTER",
+    "FRED_KEY": "FRED_API_KEY",
+    "FRED_API": "FRED_API_KEY",
+    "TWELVEDATA_API_KEY": "TWELVE_DATA_API_KEY",
+    "TWELVE_DATA_KEY": "TWELVE_DATA_API_KEY",
+    "GEMINI_KEY": "GEMINI_API_KEY",
+    "GEMINI_MODEL": "MODEL_GEMINI",
+    "CEREBRAS_KEY": "CEREBRAS_API_KEY",
+}
+
+
+def secret_typo_hints(secret_names) -> list[dict[str, str]]:
+    """Return mistyped secret names that shadow a name the app actually reads."""
+    names = {str(name).strip() for name in secret_names}
+    hints: list[dict[str, str]] = []
+    for name in sorted(names):
+        expected = KNOWN_SECRET_TYPOS.get(name.upper())
+        if expected and expected not in names:
+            hints.append({"found": name, "expected": expected})
+    return hints
+
+
 def load_runtime_secrets() -> None:
     """Copy configured Streamlit secrets into env without overwriting env values."""
     secrets = _streamlit_secrets()

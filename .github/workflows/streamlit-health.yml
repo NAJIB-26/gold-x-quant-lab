@@ -3,16 +3,21 @@ name: Streamlit Health Monitor
 on:
   workflow_dispatch:
   schedule:
-    # GitHub Actions' minimum practical scheduled cadence.
-    - cron: "*/5 * * * *"
+    # Every 10 minutes. GitHub throttles very dense schedules; 10 minutes is
+    # frequent enough to wake a sleeping free-plan app before the 12-hour limit.
+    - cron: "*/10 * * * *"
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   health-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
+    concurrency:
+      group: streamlit-health
+      cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
       STREAMLIT_HEALTHCHECK_URL: ${{ vars.STREAMLIT_HEALTHCHECK_URL }}
@@ -55,15 +60,22 @@ jobs:
             --url "$STREAMLIT_HEALTHCHECK_URL" \
             --webhook-url "$STREAMLIT_ALERT_WEBHOOK_URL" \
             --state-file artifacts/streamlit_health/state.json \
-            --log-file artifacts/streamlit_health/events.jsonl
+            --log-file artifacts/streamlit_health/events.jsonl \
+            --wake-attempts 8 \
+            --wake-interval 20
 
       - name: Publish health summary
         if: always()
         run: |
           {
             echo "## Streamlit Health Monitor"
-            echo "- URL configured: \\`${STREAMLIT_HEALTHCHECK_URL:+yes}${STREAMLIT_HEALTHCHECK_URL:-no}\\`"
-            echo "- Webhook configured: \\`${STREAMLIT_ALERT_WEBHOOK_URL:+yes}${STREAMLIT_ALERT_WEBHOOK_URL:-no}\\`"
+            echo "- URL configured: \`${STREAMLIT_HEALTHCHECK_URL:+yes}${STREAMLIT_HEALTHCHECK_URL:-no}\`"
+            echo "- Webhook configured: \`${STREAMLIT_ALERT_WEBHOOK_URL:+yes}${STREAMLIT_ALERT_WEBHOOK_URL:-no}\`"
+            if [ -f artifacts/streamlit_health/state.json ]; then
+              echo "- Last status: \`$(python -c 'import json;print(json.load(open("artifacts/streamlit_health/state.json"))["status"])')\`"
+              echo "- Wake attempts: \`$(python -c 'import json;print(json.load(open("artifacts/streamlit_health/state.json")).get("wake_attempts", 0))')\`"
+              echo "- WebSocket ok: \`$(python -c 'import json;print(json.load(open("artifacts/streamlit_health/state.json")).get("websocket", {}).get("ok"))')\`"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload health evidence

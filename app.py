@@ -21,11 +21,11 @@ from agents import build_agents
 from agent_trace import build_agent_trace
 from checkpoint_runner import ResumeBlocked, latest_resumable_run, run_checkpointed_crew
 from control_config import ControlConfig, advisory_score, apply_model_config, save_control_config
-from llm_router import build_llm, configured_provider_names
-from runtime_config import llm_configuration_snapshot, load_runtime_secrets
+from llm_router import build_llm, configured_provider_names, provider_requirement_names
+from runtime_config import llm_configuration_snapshot, load_runtime_secrets, secret_typo_hints
 from tasks import build_tasks
 
-APP_REVISION = "agent-contract-v1"
+APP_REVISION = "agent-contract-v2"
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -176,14 +176,18 @@ def _persist_streamlit_run(
     return run_root
 
 
-def load_streamlit_secrets() -> None:
+def load_streamlit_secrets() -> set[str]:
+    """Copy Streamlit secrets into the environment and return the secret names."""
+    names: set[str] = set()
     try:
         secrets = st.secrets
         for name, value in secrets.items():
+            names.add(str(name))
             if isinstance(value, (str, int, float, bool)):
                 os.environ.setdefault(name, str(value))
     except StreamlitSecretNotFoundError:
-        return
+        return names
+    return names
 
 
 def latest_monitoring_report() -> dict | None:
@@ -247,7 +251,7 @@ st.set_page_config(
     layout="wide",
 )
 load_dotenv()
-load_streamlit_secrets()
+secret_names = load_streamlit_secrets()
 load_runtime_secrets()
 
 st.title("Gold X Quant Lab")
@@ -302,6 +306,21 @@ with right:
         )
     else:
         st.error("No LLM provider with a key and model is configured")
+        required_names = provider_requirement_names()
+        missing_names = [name for name in required_names if not os.getenv(name)]
+        if required_names:
+            st.caption(
+                "LLM_PROVIDER_ORDER=" + os.getenv("LLM_PROVIDER_ORDER", "openrouter")
+                + " reads: " + ", ".join(required_names)
+                + (". Missing or empty: " + ", ".join(missing_names) if missing_names else ".")
+            )
+    typo_hints = secret_typo_hints(secret_names)
+    if typo_hints:
+        st.error(
+            "Secret name typo detected in App settings → Secrets: "
+            + "; ".join(f"`{item['found']}` should be `{item['expected']}`" for item in typo_hints)
+            + ". The app ignores unknown secret names, so the provider stays disabled."
+        )
     with st.expander("LLM configuration diagnostics"):
         st.json(llm_config)
     if st.button("Test LLM connection", disabled=not providers):

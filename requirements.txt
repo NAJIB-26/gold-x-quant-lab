@@ -1,8 +1,11 @@
-crewai>=0.86.0
-streamlit>=1.40.0
-pandas>=2.2.0
-numpy>=1.26.0
-requests>=2.32.0
-python-dotenv>=1.0.1
-scikit-learn>=1.5.0
-xgboost>=2.1.0
+# Pinned to the versions verified on Streamlit Community Cloud (Python 3.12.16).
+# Streamlit Cloud installs the newest release that satisfies an unpinned range,
+# so leaving ">=" open lets a brand-new upstream release break a working app.
+crewai==1.15.52
+streamlit==1.68.0
+pandas==3.1.2
+numpy==2.5.5
+requests==2.34.2
+python-dotenv==1.2.4
+scikit-learn==1.10.0
+xgboost==3.4.1

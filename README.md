@@ -36,7 +36,19 @@ python main.py
 
 ## Streamlit
 
-Streamlit is an optional dashboard; GitHub Actions can run the report without it. Streamlit deployments can provide flat secrets such as `FRED_API_KEY`, `TWELVE_DATA_API_KEY`, and `OPENROUTER_API_KEY` in Streamlit secrets. The app loads those values for agent startup. `app.py` is the dashboard entrypoint.
+Streamlit is an optional dashboard; GitHub Actions can run the report without it. `app.py` is the dashboard entrypoint. Configure these keys in **Streamlit Cloud → App settings → Secrets**:
+
+```toml
+FRED_API_KEY = "..."
+TWELVE_DATA_API_KEY = "..."
+OPENROUTER_API_KEY = "..." # optional fallback
+MODEL_OPENROUTER = "auto"
+GROQ_API_KEY = "..." # optional primary or fallback
+MODEL_GROQ = "qwen/qwen3.8-27b"
+LLM_PROVIDER_ORDER = "groq,openrouter"
+```
+
+Use the exact name `GROQ_API_KEY`; `GROK_API_KEY` is a typo and will not be read. Each provider in `LLM_PROVIDER_ORDER` must have its matching API key and `MODEL_*` setting. For example, `groq,openrouter` tries Groq first and falls back to OpenRouter. If OpenRouter's free daily quota is exhausted, requests can continue through Groq when both are configured. Never commit real keys to GitHub.
 
 Each Streamlit crew run now receives a unique `streamlit_<timestamp>` run id and writes non-secret audit artifacts under `artifacts/<run_id>/`: `agent_trace.json`, `task_outputs.json`, `final_cio_report.txt`, `llm_diagnostics.json`, and `run_manifest.json`; failed runs also write `error.json`. JSON writes are atomic, outputs are redacted for common bearer/API-key forms, and manifests always declare `paper_only=true` and `live_execution_allowed=false`. Streamlit Cloud's local filesystem is not a durable cross-deployment store, so copy these artifacts to an external store or CI artifact if long-term retention is required.
 
@@ -56,9 +68,9 @@ npm start
 
 ### Streamlit health monitoring
 
-أضيف مراقب مستقل في `scripts/streamlit_health_monitor.py` يفحص `/_stcore/health` وجذر التطبيق، ويسجل JSONL للحالات، ويرسل Webhook عند انتقال الحالة بين `UP` و`DOWN` أو عند التعافي. المراقب لا يتصل بـCrewAI ولا بالتداول ولا يغير أي بوابة.
+أضيف مراقب مستقل في `scripts/streamlit_health_monitor.py` يفحص حالة تطبيق Streamlit Cloud عبر `api/v2/app/status`، ويستخدم مصافحة WebSocket وفحص `/_stcore/health` للخوادم التي لا تعرض واجهة Cloud. ويسجل JSONL للحالات، ويرسل Webhook عند تغير الحالة. لا يعتمد على HTTP 101 وحده لأن وسيط Streamlit Cloud قد يعيد ترقية WebSocket شكلية بلا بروتوكول صالح. المراقب لا يتصل بـCrewAI ولا بالتداول ولا يغير أي بوابة.
 
-يوجد workflow باسم `.github/workflows/streamlit-health.yml` يعمل كل خمس دقائق. لتفعيله في GitHub أضف:
+يوجد workflow باسم `.github/workflows/streamlit-health.yml` يعمل كل عشر دقائق. لتفعيله في GitHub أضف:
 
 - Repository Variable باسم `STREAMLIT_HEALTHCHECK_URL` يساوي رابط Streamlit المنشور.
 - Repository Secret باسم `STREAMLIT_ALERT_WEBHOOK_URL` يساوي Webhook موثوقًا لقناة التنبيه.
@@ -84,7 +96,7 @@ python scripts/streamlit_health_monitor.py \
 
 ### Streamlit Cloud secrets
 
-In Streamlit Cloud, add the values under **App settings → Secrets** using the same names shown in `.env.example`. The app now reads these values from `st.secrets` and maps them into the runtime before checking the resource status. At least `FRED_API_KEY`, `TWELVE_DATA_API_KEY`, and one provider key plus its matching `MODEL_*` value are required before the Run button is enabled. Do not commit `.env` or real keys to GitHub.
+يقرأ التطبيق القيم من `st.secrets` قبل فحص الجاهزية. يلزم `FRED_API_KEY` و`TWELVE_DATA_API_KEY` ومفتاح مزود واحد على الأقل مع قيمة `MODEL_*` المقابلة قبل تفعيل زر التشغيل. استخدم `GROQ_API_KEY` لمفتاح Groq، وليس `GROK_API_KEY`. يقبل `LLM_PROVIDER_ORDER` قائمة مرتبة مفصولة بفواصل مثل `groq,openrouter` لتحديد المزوّد الأساسي والاحتياطي. عند تغيير الأسماء أو النماذج في Secrets، احفظ الإعدادات وانتظر اكتمال إعادة بناء التطبيق.
 
 ## Free Claude Code (FCC)
 
