@@ -300,9 +300,18 @@ def _write_github_output(name: str, value: str) -> None:
             handle.write(f"{name}={value}\n")
 
 
+def _manual_budget_override_requested() -> bool:
+    """Allow only an explicit workflow_dispatch choice to bypass local daily caps."""
+    return (
+        os.getenv("GITHUB_EVENT_NAME", "").strip() == "workflow_dispatch"
+        and os.getenv("LLM_DAILY_BUDGET_OVERRIDE", "").strip().lower() == "true"
+    )
+
+
 def reserve() -> dict[str, Any]:
     run_id = f"{os.getenv('GITHUB_RUN_ID', 'local-run')}-{os.getenv('GITHUB_RUN_ATTEMPT', '1')}"
     utc_date = datetime.now(timezone.utc).date().isoformat()
+    budget_override = _manual_budget_override_requested()
     configured = configured_providers()
     if not configured:
         raise RuntimeError("No configured LLM provider is available for budget reservation.")
@@ -337,6 +346,7 @@ def reserve() -> dict[str, Any]:
     providers: dict[str, Any] = {}
     run_limits: dict[str, Any] = {}
     excluded: list[str] = []
+    over_budget_providers: list[str] = []
     for provider in configured:
         if provider == "openrouter" and openrouter_is_free and openrouter_quota_error:
             excluded.append(f"openrouter: live quota unavailable; provider disabled ({openrouter_quota_error})")
@@ -354,15 +364,26 @@ def reserve() -> dict[str, Any]:
         if provider == "openrouter" and openrouter_live:
             live_used, live_limit = openrouter_live
             used_requests = max(used_requests, live_used)
-            if live_limit:
-                daily_requests = min(daily_requests, live_limit) if daily_requests else live_limit
+            # A manual override may bypass this repository's conservative cap,
+            # never the provider's live free-request quota.
+            if live_limit and used_requests + caps["run"]["requests"] > live_limit:
+                excluded.append(
+                    "openrouter: live provider request quota is insufficient; override cannot bypass it"
+                )
+                continue
         run_reserve = caps["run"]
+        local_overages = []
         if daily_requests and used_requests + run_reserve["requests"] > daily_requests:
-            excluded.append(f"{provider}: daily request reserve would exceed local/provider cap")
-            continue
+            local_overages.append("requests")
         if daily_tokens and used_tokens + run_reserve["tokens"] > daily_tokens:
-            excluded.append(f"{provider}: daily token reserve would exceed local cap")
+            local_overages.append("tokens")
+        if local_overages and not budget_override:
+            excluded.append(
+                f"{provider}: daily {'/'.join(local_overages)} reserve would exceed local cap"
+            )
             continue
+        if local_overages:
+            over_budget_providers.append(provider)
         active.append(provider)
         run_limits[provider] = dict(run_reserve)
         providers[provider] = {
@@ -376,7 +397,12 @@ def reserve() -> dict[str, Any]:
             "pending_tokens": 0,
         }
     if not active:
-        raise RuntimeError("Daily LLM budget exhausted; no provider has enough remaining quota. " + " | ".join(excluded))
+        raise RuntimeError(
+            "Daily LLM budget exhausted; no provider has enough remaining quota. "
+            + " | ".join(excluded)
+            + " Manual workflow_dispatch offers `continue_over_local_cap` to bypass local daily caps only; "
+            "per-run reserves and OpenRouter live quota remain enforced."
+        )
 
     ledger = {
         "schema_version": SCHEMA_VERSION,
@@ -389,15 +415,28 @@ def reserve() -> dict[str, Any]:
         "bootstrap_baseline": bootstrap_baseline,
         "run_limits": run_limits,
         "excluded_providers": excluded,
+        "budget_override": {
+            "requested": budget_override,
+            "scope": "local_daily_caps_only",
+            "over_budget_providers": over_budget_providers,
+            "per_run_reserves_enforced": True,
+            "openrouter_live_quota_enforced": True,
+        },
     }
     _write_json(LEDGER_PATH, ledger)
     _write_github_env("LLM_PROVIDER_ORDER", ",".join(active))
     _write_github_env("LLM_DAILY_BUDGET_FILE", LEDGER_PATH.as_posix())
     _write_github_env("LLM_DAILY_BUDGET_REQUIRED", "true")
     _write_github_output("reserved", "true")
+    if budget_override:
+        print(
+            "DAILY_BUDGET_OVERRIDE: manual continue selected; local daily caps bypassed for "
+            f"{over_budget_providers or 'no provider'}, while per-run reserves and OpenRouter live quota remain enforced."
+        )
     print(json.dumps({
         "status": "RESERVED", "utc_date": utc_date, "provider_order": active,
         "excluded_providers": excluded,
+        "budget_override": ledger["budget_override"],
         "reservations": {name: item["reserved"] for name, item in providers.items()},
     }, ensure_ascii=False, indent=2))
     return ledger

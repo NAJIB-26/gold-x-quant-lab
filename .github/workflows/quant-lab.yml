@@ -2,6 +2,15 @@ name: Gold X Quant Lab
 
 on:
   workflow_dispatch:
+    inputs:
+      budget_decision:
+        description: "عند عدم كفاية الميزانية: توقف للمحافظة على الرصيد، أو تجاوز السقف المحلي يدويًا. لا يتجاوز حصة OpenRouter الحية أو احتياطي التشغيل؛ قد يستهلك حصة مدفوعة أو يسبب رفضًا من المزود."
+        required: true
+        type: choice
+        default: "stop_preserve_balance — إيقاف والمحافظة على الرصيد"
+        options:
+          - "stop_preserve_balance — إيقاف والمحافظة على الرصيد"
+          - "continue_over_local_cap — مواصلة وتجاوز السقف المحلي"
   push:
     branches:
       - main
@@ -43,6 +52,7 @@ jobs:
       LLM_DAILY_OPENROUTER_REQUEST_CAP: ${{ vars.LLM_DAILY_OPENROUTER_REQUEST_CAP }}
       LLM_DAILY_OPENROUTER_RUN_TOKEN_RESERVE: ${{ vars.LLM_DAILY_OPENROUTER_RUN_TOKEN_RESERVE }}
       LLM_DAILY_OPENROUTER_RUN_REQUEST_RESERVE: ${{ vars.LLM_DAILY_OPENROUTER_RUN_REQUEST_RESERVE }}
+      LLM_DAILY_BUDGET_OVERRIDE: ${{ github.event_name == 'workflow_dispatch' && inputs.budget_decision == 'continue_over_local_cap — مواصلة وتجاوز السقف المحلي' && 'true' || 'false' }}
       MODEL_GEMINI: ${{ vars.MODEL_GEMINI }}
       MODEL_GROQ: ${{ vars.MODEL_GROQ || 'openai/gpt-oss-20b' }}
       LLM_MAX_INPUT_CHARS: ${{ vars.LLM_MAX_INPUT_CHARS || '8000' }}

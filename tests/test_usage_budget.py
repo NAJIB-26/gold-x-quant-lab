@@ -70,6 +70,51 @@ class UsageBudgetTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "No budget artifacts exist yet"):
                 reserve()
 
+    def test_manual_override_bypasses_local_daily_caps_but_keeps_run_reserve(self):
+        env = {
+            "LLM_PROVIDER_ORDER": "groq", "GROQ_API_KEY": "test-only",
+            "MODEL_GROQ": "openai/gpt-oss-20b", "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "LLM_DAILY_BUDGET_OVERRIDE": "true", "GITHUB_RUN_ID": "override-test",
+            "GITHUB_RUN_ATTEMPT": "1",
+        }
+        totals = {"groq": {"requests": 80, "tokens": 160000}}
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, env, clear=True), patch(
+            "scripts.daily_budget.historical_totals", return_value=(totals, True)
+        ), patch("scripts.daily_budget.LEDGER_PATH", Path(directory) / "ledger.json"):
+            ledger = reserve()
+        self.assertEqual(["groq"], ledger["provider_order"])
+        self.assertEqual(["groq"], ledger["budget_override"]["over_budget_providers"])
+        self.assertTrue(ledger["budget_override"]["per_run_reserves_enforced"])
+        self.assertEqual({"tokens": 40000, "requests": 25}, ledger["providers"]["groq"]["reserved"])
+
+    def test_manual_override_is_ignored_for_non_dispatch_events(self):
+        env = {
+            "LLM_PROVIDER_ORDER": "groq", "GROQ_API_KEY": "test-only",
+            "MODEL_GROQ": "openai/gpt-oss-20b", "GITHUB_EVENT_NAME": "push",
+            "LLM_DAILY_BUDGET_OVERRIDE": "true", "GITHUB_RUN_ID": "push-test",
+            "GITHUB_RUN_ATTEMPT": "1",
+        }
+        totals = {"groq": {"requests": 80, "tokens": 0}}
+        with patch.dict(os.environ, env, clear=True), patch(
+            "scripts.daily_budget.historical_totals", return_value=(totals, True)
+        ):
+            with self.assertRaisesRegex(RuntimeError, "daily requests reserve would exceed local cap"):
+                reserve()
+
+    def test_manual_override_cannot_exceed_openrouter_live_free_quota(self):
+        env = {
+            "LLM_PROVIDER_ORDER": "openrouter", "OPENROUTER_API_KEY": "test-only",
+            "MODEL_OPENROUTER": "openrouter/free", "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "LLM_DAILY_BUDGET_OVERRIDE": "true", "GITHUB_RUN_ID": "openrouter-override-test",
+            "GITHUB_RUN_ATTEMPT": "1",
+        }
+        totals = {"openrouter": {"requests": 40, "tokens": 0}}
+        with patch.dict(os.environ, env, clear=True), patch(
+            "scripts.daily_budget.historical_totals", return_value=(totals, True)
+        ), patch("scripts.daily_budget.openrouter_free_usage", return_value=(40, 40)):
+            with self.assertRaisesRegex(RuntimeError, "live provider request quota is insufficient"):
+                reserve()
+
     def test_exhausted_per_run_request_budget_blocks_before_api_attempt(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "ledger.json"
