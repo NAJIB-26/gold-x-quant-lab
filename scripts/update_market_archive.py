@@ -11,9 +11,12 @@ import math
 import os
 import sys
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import requests
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from audit_store import append_verified_market_series, read_verified_market_series
 
