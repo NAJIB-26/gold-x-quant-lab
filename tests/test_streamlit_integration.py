@@ -90,8 +90,10 @@ class StreamlitDashboardIntegrationTests(unittest.TestCase):
         app = self._run_app()
 
         self.assertEqual([], list(app.exception))
-        self.assertEqual(1, len(app.dataframe))
-        rows = app.dataframe[0].value.to_dict("records")
+        self.assertEqual(2, len(app.dataframe))
+        market_rows = app.dataframe[0].value.to_dict("records")
+        self.assertEqual({"DFII10", "DGS10", "DGS2", "T10YIE"}, {row["FRED ID"] for row in market_rows})
+        rows = app.dataframe[1].value.to_dict("records")
         self.assertEqual(1, len(rows))
         self.assertEqual("openrouter", rows[0]["المزود"])
         self.assertEqual("auto", rows[0]["النموذج"])
@@ -110,11 +112,30 @@ class StreamlitDashboardIntegrationTests(unittest.TestCase):
         app = self._run_app()
 
         self.assertEqual([], list(app.exception))
-        rows = app.dataframe[0].value.to_dict("records")
+        rows = app.dataframe[1].value.to_dict("records")
         self.assertEqual("groq", rows[0]["المزود"])
         self.assertEqual("النموذج ليس نموذج محادثة", rows[0]["حالة الفحص"])
         self.assertIn("اختر نموذج محادثة", rows[0]["السبب / الإجراء التالي"])
         self.assertNotIn("test-groq-secret", str(rows))
+
+    def test_homepage_displays_saved_gold_and_fred_values(self):
+        data_dir = Path(self.temp_dir.name) / "artifacts" / "input_data"
+        data_dir.mkdir(parents=True)
+        (data_dir / "XAU_USD.csv").write_text(
+            "datetime,close\n2026-12-15,4321.5\n", encoding="utf-8"
+        )
+        for series_id in ("DFII10", "DGS10", "DGS2", "T10YIE"):
+            (data_dir / f"{series_id}.csv").write_text(
+                "date,value\n2026-12-15,4.25\n", encoding="utf-8"
+            )
+
+        app = self._run_app()
+
+        self.assertEqual([], list(app.exception))
+        metric_text = " ".join(str(metric.value) for metric in app.metric)
+        self.assertIn("$4,321.50", metric_text)
+        self.assertEqual(4, metric_text.count("4.250%"))
+        self.assertNotIn("غير متاح", metric_text)
 
     def test_operator_console_builds_isolated_blocked_report(self):
         app = self._run_app()

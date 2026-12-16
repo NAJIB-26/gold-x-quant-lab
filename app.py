@@ -11,6 +11,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pandas as pd
 import requests
 import streamlit as st
 from dotenv import load_dotenv
@@ -104,6 +105,71 @@ def _render_agent_failures(trace: dict | None) -> None:
                 "reasons": item["reasons"],
                 "summary": item["summary"],
             })
+
+
+MARKET_INDICATORS = {
+    "DFII10": "العائد الحقيقي لسندات الخزانة المحمية من التضخم لأجل 10 سنوات",
+    "DGS10": "عائد سندات الخزانة الأمريكية لأجل 10 سنوات",
+    "DGS2": "عائد سندات الخزانة الأمريكية لأجل سنتين",
+    "T10YIE": "توقع التضخم المستخرج من السوق لأجل 10 سنوات",
+}
+
+
+def _latest_observation(path: Path, date_column: str, value_column: str) -> dict | None:
+    """Read a latest valid observation from cached source data; never make a network call."""
+    try:
+        frame = pd.read_csv(path)
+        if date_column not in frame.columns or value_column not in frame.columns:
+            return None
+        frame[date_column] = pd.to_datetime(frame[date_column], errors="coerce", utc=True)
+        frame[value_column] = pd.to_numeric(frame[value_column], errors="coerce")
+        frame = frame.dropna(subset=[date_column, value_column]).sort_values(date_column)
+        if frame.empty:
+            return None
+        last = frame.iloc[-1]
+        return {
+            "date": last[date_column].date().isoformat(),
+            "value": float(last[value_column]),
+            "history": frame[[date_column, value_column]].tail(90).set_index(date_column),
+        }
+    except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
+        return None
+
+
+def _render_market_dashboard() -> None:
+    """Show saved gold and FRED observations on the homepage without API calls."""
+    input_dir = Path(os.getenv("ARTIFACT_INPUT_DIR", str(ARTIFACTS_ROOT / "input_data")))
+    st.subheader("أسعار الذهب والمؤشرات الاقتصادية")
+    st.caption(
+        "أحدث المشاهدات المحفوظة من Twelve Data وFRED؛ لا تُجرى طلبات API عند فتح الصفحة. "
+        "البيانات البحثية قد تكون متأخرة وليست سعرًا تنفيذيًا أو إشارة تداول."
+    )
+    columns = st.columns(5)
+    gold = _latest_observation(input_dir / "XAU_USD.csv", "datetime", "close")
+    if gold:
+        columns[0].metric("الذهب XAU/USD · USD/oz", f"${gold['value']:,.2f}", help=f"آخر مشاهدة: {gold['date']} · Twelve Data")
+        with st.expander("سجل سعر الذهب — آخر 90 مشاهدة", expanded=False):
+            st.line_chart(gold["history"], y="close", x_label="التاريخ", y_label="USD/oz")
+    else:
+        columns[0].metric("الذهب XAU/USD", "غير متاح")
+
+    macro_rows = []
+    for index, (series_id, label) in enumerate(MARKET_INDICATORS.items(), start=1):
+        item = _latest_observation(input_dir / f"{series_id}.csv", "date", "value")
+        columns[index].metric(label, f"{item['value']:.3f}%" if item else "غير متاح", help=f"آخر مشاهدة: {item['date']} · FRED {series_id}" if item else f"FRED {series_id}")
+        macro_rows.append({
+            "المؤشر": label,
+            "FRED ID": series_id,
+            "آخر قيمة": f"{item['value']:.3f}%" if item else "غير متاح",
+            "تاريخ المشاهدة": item["date"] if item else "—",
+        })
+    st.dataframe(macro_rows, hide_index=True, width="stretch")
+    missing = [name for name, present in [
+        ("XAU/USD", gold is not None),
+        *((series_id, (input_dir / f"{series_id}.csv").is_file()) for series_id in MARKET_INDICATORS),
+    ] if not present]
+    if missing:
+        st.info("لم تتوفر بعد بعض الملفات التي جلبها الوكلاء: " + ", ".join(missing) + ". ستظهر بعد نجاح جلب البيانات وحفظها.")
 
 
 def _persist_streamlit_run(
@@ -263,6 +329,7 @@ st.warning(
     "EXPERIMENTAL RESEARCH ONLY — PAPER SIMULATION — NO LIVE EXECUTION. "
     "BUY/SELL/HOLD outputs are not investment advice or live orders."
 )
+_render_market_dashboard()
 
 if "agent_trace" not in st.session_state:
     trace_paths = sorted(ARTIFACTS_ROOT.glob("*/agent_trace.json"), reverse=True)
