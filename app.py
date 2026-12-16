@@ -111,7 +111,7 @@ MARKET_INDICATORS = {
     "DFII10": "العائد الحقيقي لسندات الخزانة المحمية من التضخم لأجل 10 سنوات",
     "DGS10": "عائد سندات الخزانة الأمريكية لأجل 10 سنوات",
     "DGS2": "عائد سندات الخزانة الأمريكية لأجل سنتين",
-    "T10YIE": "توقع التضخم المستخرج من السوق لأجل 10 سنوات",
+    "T10YIE": "معدل التعادل للتضخم في السوق لأجل 10 سنوات",
 }
 
 
@@ -154,8 +154,10 @@ def _render_market_dashboard() -> None:
         columns[0].metric("الذهب XAU/USD", "غير متاح")
 
     macro_rows = []
+    macro_observations = {}
     for index, (series_id, label) in enumerate(MARKET_INDICATORS.items(), start=1):
         item = _latest_observation(input_dir / f"{series_id}.csv", "date", "value")
+        macro_observations[series_id] = item
         columns[index].metric(label, f"{item['value']:.3f}%" if item else "غير متاح", help=f"آخر مشاهدة: {item['date']} · FRED {series_id}" if item else f"FRED {series_id}")
         macro_rows.append({
             "المؤشر": label,
@@ -164,10 +166,9 @@ def _render_market_dashboard() -> None:
             "تاريخ المشاهدة": item["date"] if item else "—",
         })
     st.dataframe(macro_rows, hide_index=True, width="stretch")
-    missing = [name for name, present in [
-        ("XAU/USD", gold is not None),
-        *((series_id, (input_dir / f"{series_id}.csv").is_file()) for series_id in MARKET_INDICATORS),
-    ] if not present]
+    missing = (["XAU/USD"] if gold is None else []) + [
+        series_id for series_id, item in macro_observations.items() if item is None
+    ]
     if missing:
         st.info("لم تتوفر بعد بعض الملفات التي جلبها الوكلاء: " + ", ".join(missing) + ". ستظهر بعد نجاح جلب البيانات وحفظها.")
 
