@@ -138,6 +138,36 @@ def _latest_observation(path: Path, date_column: str, value_column: str) -> dict
 
 
 def _render_market_dashboard() -> None:
+    """Render a mobile-responsive market panel, scoped to avoid styling other pages."""
+    with st.container(key="market_dashboard"):
+        st.markdown(
+            """<style>
+            @media (max-width: 700px) {
+              .st-key-market_dashboard div[data-testid="stHorizontalBlock"] {
+                flex-wrap: wrap !important; gap: .5rem !important;
+              }
+              .st-key-market_dashboard div[data-testid="column"] {
+                flex: 1 1 calc(50% - .5rem) !important;
+                min-width: calc(50% - .5rem) !important;
+              }
+              .st-key-market_dashboard div[data-testid="stMetric"] {
+                min-height: 6rem; padding: .8rem; border: 1px solid rgba(128,128,128,.22);
+                border-radius: 14px; background: rgba(128,128,128,.06);
+              }
+              .st-key-market_dashboard div[data-testid="stMetricLabel"] { white-space: normal; }
+              .st-key-market_dashboard div[data-testid="stMetricValue"] {
+                font-size: clamp(1.25rem, 5vw, 1.7rem);
+              }
+              .st-key-market_dashboard div[data-testid="stPlotlyChart"] { overflow: hidden; }
+              .st-key-market_dashboard details summary { line-height: 1.5; }
+            }
+            </style>""",
+            unsafe_allow_html=True,
+        )
+        _render_market_dashboard_content()
+
+
+def _render_market_dashboard_content() -> None:
     """Show saved gold and FRED observations on the homepage without API calls."""
     input_dir = Path(os.getenv("ARTIFACT_INPUT_DIR", str(ARTIFACTS_ROOT / "input_data")))
     st.subheader("أسعار الذهب والمؤشرات الاقتصادية")
@@ -145,28 +175,36 @@ def _render_market_dashboard() -> None:
         "أحدث المشاهدات المحفوظة من Twelve Data وFRED؛ لا تُجرى طلبات API عند فتح الصفحة. "
         "البيانات البحثية قد تكون متأخرة وليست سعرًا تنفيذيًا أو إشارة تداول."
     )
-    columns = st.columns(5)
     gold = _latest_observation(input_dir / "XAU_USD.csv", "datetime", "close")
     if gold:
-        columns[0].metric("الذهب XAU/USD · USD/oz", f"${gold['value']:,.2f}", help=f"آخر مشاهدة: {gold['date']} · Twelve Data")
+        with st.container(border=True):
+            st.metric("سعر الذهب XAU/USD", f"${gold['value']:,.2f}", help=f"آخر مشاهدة: {gold['date']} · Twelve Data")
+            st.caption(f"USD لكل أونصة تروي · آخر مشاهدة: {gold['date']} · Twelve Data")
         with st.expander("سجل سعر الذهب — آخر 90 مشاهدة", expanded=False):
             st.line_chart(gold["history"].tail(90), y="close", x_label="التاريخ", y_label="USD/oz")
     else:
-        columns[0].metric("الذهب XAU/USD", "غير متاح")
+        with st.container(border=True):
+            st.metric("سعر الذهب XAU/USD", "غير متاح")
 
     macro_rows = []
     macro_observations = {}
-    for index, (series_id, label) in enumerate(MARKET_INDICATORS.items(), start=1):
+    metric_columns = st.columns(4, gap="small")
+    for column, (series_id, label) in zip(metric_columns, MARKET_INDICATORS.items()):
         item = _latest_observation(input_dir / f"{series_id}.csv", "date", "value")
         macro_observations[series_id] = item
-        columns[index].metric(label, f"{item['value']:.3f}%" if item else "غير متاح", help=f"آخر مشاهدة: {item['date']} · FRED {series_id}" if item else f"FRED {series_id}")
+        with column:
+            with st.container(border=True):
+                st.metric(series_id, f"{item['value']:.3f}%" if item else "غير متاح", help=label)
+                st.caption(label)
+                st.caption(f"آخر مشاهدة: {item['date']} · FRED" if item else "بانتظار بيانات FRED")
         macro_rows.append({
             "المؤشر": label,
             "FRED ID": series_id,
             "آخر قيمة": f"{item['value']:.3f}%" if item else "غير متاح",
             "تاريخ المشاهدة": item["date"] if item else "—",
         })
-    st.dataframe(macro_rows, hide_index=True, width="stretch")
+    with st.expander("تفاصيل المؤشرات ومواعيد المشاهدة", expanded=False):
+        st.dataframe(macro_rows, hide_index=True, width="stretch")
     missing = (["XAU/USD"] if gold is None else []) + [
         series_id for series_id, item in macro_observations.items() if item is None
     ]
@@ -174,7 +212,7 @@ def _render_market_dashboard() -> None:
         st.info("لم تتوفر بعد بعض الملفات التي جلبها الوكلاء: " + ", ".join(missing) + ". ستظهر بعد نجاح جلب البيانات وحفظها.")
 
     st.markdown("#### الرسوم التاريخية التفاعلية لمؤشرات FRED")
-    st.caption("مرّر المؤشر لعرض القيمة والتاريخ، واسحب لتحديد فترة أو استخدم أزرار النطاق أسفل كل رسم.")
+    st.caption("المخططات قابلة للتكبير والتحريك. استخدم شريط النطاق أسفل المخطط للتنقل بين الفترات.")
     for series_id, label in MARKET_INDICATORS.items():
         with st.expander(f"{series_id} · {label}", expanded=False):
             item = macro_observations[series_id]
@@ -193,10 +231,12 @@ def _render_market_dashboard() -> None:
             ))
             figure.update_layout(
                 title=label,
+                autosize=True,
+                font={"size": 12},
                 xaxis={
                     "title": "تاريخ المشاهدة",
                     "type": "date",
-                    "rangeslider": {"visible": True},
+                    "rangeslider": {"visible": True, "thickness": 0.08},
                     "rangeselector": {"buttons": [
                         {"count": 1, "label": "سنة", "step": "year", "stepmode": "backward"},
                         {"count": 5, "label": "5 سنوات", "step": "year", "stepmode": "backward"},
@@ -205,9 +245,14 @@ def _render_market_dashboard() -> None:
                 },
                 yaxis={"title": "النسبة المئوية (%)", "ticksuffix": "%", "fixedrange": False},
                 hovermode="x unified",
-                margin={"l": 20, "r": 20, "t": 60, "b": 20},
+                margin={"l": 35, "r": 10, "t": 55, "b": 25},
             )
-            st.plotly_chart(figure, width="stretch", key=f"fred_chart_{series_id}")
+            st.plotly_chart(
+                figure,
+                width="stretch",
+                key=f"fred_chart_{series_id}",
+                config={"responsive": True, "displaylogo": False},
+            )
             st.caption(f"المصدر: FRED {series_id} · آخر مشاهدة: {item['date']} · {len(history):,} مشاهدة تاريخية")
 
 
