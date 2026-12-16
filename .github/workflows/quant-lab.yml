@@ -6,7 +6,12 @@ on:
     branches:
       - main
 
+concurrency:
+  group: gold-x-quant-lab-daily-budget
+  queue: max
+
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -17,6 +22,7 @@ jobs:
     env:
       FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
       TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+      GITHUB_TOKEN: ${{ github.token }}
 
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -27,6 +33,8 @@ jobs:
       # Prefer Groq when its repository secret is configured; keep OpenRouter as fallback.
       # Gemini remains opt-in until its native thought-signature adapter is ready.
       LLM_PROVIDER_ORDER: ${{ vars.LLM_PROVIDER_ORDER || 'groq,openrouter' }}
+      LLM_DAILY_GROQ_BOOTSTRAP_TOKENS: ${{ vars.LLM_DAILY_GROQ_BOOTSTRAP_TOKENS }}
+      LLM_DAILY_GROQ_BOOTSTRAP_REQUESTS: ${{ vars.LLM_DAILY_GROQ_BOOTSTRAP_REQUESTS }}
       MODEL_GEMINI: ${{ vars.MODEL_GEMINI }}
       MODEL_GROQ: ${{ vars.MODEL_GROQ || 'openai/gpt-oss-20b' }}
       LLM_MAX_INPUT_CHARS: ${{ vars.LLM_MAX_INPUT_CHARS || '8000' }}
@@ -114,6 +122,19 @@ jobs:
 
           PY
 
+      - name: Reserve shared daily LLM budget
+        id: daily_budget
+        run: python scripts/daily_budget.py reserve
+
+      - name: Persist LLM budget reservation before inference
+        if: steps.daily_budget.outputs.reserved == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: llm-budget-reservation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/usage/ledger.json
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Run LLM tool-calling smoke test
         run: |
           mkdir -p artifacts
@@ -127,6 +148,10 @@ jobs:
 
       - name: Validate structured gate artifacts
         if: always()
+        env:
+          # Unit tests mock provider POSTs; do not charge these fixtures to the live run ledger.
+          LLM_DAILY_BUDGET_FILE: ''
+          LLM_DAILY_BUDGET_REQUIRED: 'false'
         run: |
           python -m unittest discover -s tests -p 'test_*.py' -v
           python scripts/validate_gate_artifacts.py
@@ -167,6 +192,19 @@ jobs:
           PY
           printf '%s\n' '--- CIO summary written to GITHUB_STEP_SUMMARY ---'
           cat "$GITHUB_STEP_SUMMARY"
+
+      - name: Finalize shared daily LLM usage ledger
+        if: always() && steps.daily_budget.outputs.reserved == 'true'
+        run: python scripts/daily_budget.py finalize
+
+      - name: Persist finalized LLM budget
+        if: always() && steps.daily_budget.outputs.reserved == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: llm-budget-final-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/usage/ledger.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload gate artifacts and CIO report
         if: always()

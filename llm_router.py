@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Union
 
 import requests
 from crewai import BaseLLM
+from usage_budget import BudgetExceeded, load_current_usage_budget
 
 DEFAULT_OPENROUTER_MODEL = "auto"
 OPENROUTER_MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
@@ -502,6 +503,13 @@ class FallbackLLM(BaseLLM):
                 if tool_choice is not None and round_number == 0:
                     payload["tool_choice"] = tool_choice
             for attempt in range(MAX_PROVIDER_RETRIES + 1):
+                budget = load_current_usage_budget()
+                reservation = None
+                if budget is not None:
+                    try:
+                        reservation = budget.before_request(provider.name, model, payload)
+                    except BudgetExceeded as exc:
+                        raise ProviderFailure(f"{provider.name}:daily_budget_exhausted:{exc}") from exc
                 try:
                     response = requests.post(
                         _provider_endpoint(provider),
@@ -513,7 +521,13 @@ class FallbackLLM(BaseLLM):
                         timeout=self.timeout,
                     )
                 except requests.RequestException as exc:
+                    if budget is not None and reservation is not None:
+                        budget.record_network_error(reservation)
                     raise ProviderFailure(f"{provider.name}:RequestException:{exc}") from exc
+                if budget is not None and reservation is not None:
+                    # Settlement failure is fatal; never repeat a provider call because
+                    # local accounting failed after the request was already sent.
+                    budget.record_response(reservation, response)
                 delay = _retry_delay(response, attempt) if attempt < MAX_PROVIDER_RETRIES else None
                 if delay is None:
                     break

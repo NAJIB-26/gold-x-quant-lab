@@ -6,10 +6,11 @@ import json
 import os
 import re
 import tempfile
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Annotated, Any, Literal, Mapping, Sequence
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 SCHEMA_VERSION = "1.0"
 DEFAULT_OUTPUT_DIR = Path("artifacts/gates")
@@ -25,64 +26,87 @@ STATUSES = {"PASS", "FAIL", "BLOCKED", "NO_GO", "GO_FOR_FURTHER_RESEARCH"}
 EVIDENCE_TYPES = {"file", "metric", "tool_result", "dataset", "code_reference"}
 
 
-@dataclass
-class Evidence:
+GateName = Literal[
+    "DATA_GATE", "AUDIT_GATE", "TRADING_GATE", "RISK_GATE", "STRESS_GATE", "CIO_GATE"
+]
+GateStatus = Literal["PASS", "FAIL", "BLOCKED", "NO_GO", "GO_FOR_FURTHER_RESEARCH"]
+NonEmptyString = Annotated[str, Field(min_length=1)]
+
+
+class GateSchemaModel(BaseModel):
+    """Base for local, deterministic schema validation; no LLM call is made."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, validate_assignment=True)
+
+
+class Evidence(GateSchemaModel):
     """A verifiable observation supporting a gate decision."""
 
-    type: str
-    description: str
+    type: Literal["file", "metric", "tool_result", "dataset", "code_reference"]
+    description: NonEmptyString
     path: str | None = None
     value: Any = None
     sha256: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return self.model_dump(mode="json")
 
 
-@dataclass
-class ResourceRequest:
+class ResourceRequest(GateSchemaModel):
     """A missing input that prevents a reliable gate decision."""
 
-    resource: str
-    reason: str
+    resource: NonEmptyString
+    reason: NonEmptyString
     required_for: str = ""
 
     def to_dict(self) -> dict[str, str]:
-        return asdict(self)
+        return self.model_dump(mode="json")
 
 
-@dataclass
-class GateResult:
-    """Structured result emitted by one research gate."""
+class GateResult(GateSchemaModel):
+    """Pydantic-validated result emitted by one research gate."""
 
-    gate: str
-    status: str
-    summary: str
-    run_id: str
-    metrics: dict[str, Any] = field(default_factory=dict)
-    thresholds: dict[str, Any] = field(default_factory=dict)
-    evidence: list[Evidence] = field(default_factory=list)
-    blocking_reasons: list[str] = field(default_factory=list)
-    resource_requests: list[ResourceRequest] = field(default_factory=list)
-    generated_at_utc: str = field(
+    schema_version: Literal["1.0"] = SCHEMA_VERSION
+    gate: GateName
+    status: GateStatus
+    generated_at_utc: NonEmptyString = Field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
-    schema_version: str = SCHEMA_VERSION
+    run_id: NonEmptyString
+    summary: NonEmptyString
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    thresholds: dict[str, Any] = Field(default_factory=dict)
+    evidence: list[Evidence] = Field(default_factory=list)
+    blocking_reasons: list[NonEmptyString] = Field(default_factory=list)
+    resource_requests: list[ResourceRequest] = Field(default_factory=list)
+
+    @field_validator("generated_at_utc")
+    @classmethod
+    def require_utc_timestamp(cls, value: str) -> str:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("must be an ISO-8601 UTC timestamp") from exc
+        if parsed.tzinfo is None or parsed.utcoffset() != timedelta(0):
+            raise ValueError("must include a UTC timezone")
+        return parsed.astimezone(timezone.utc).isoformat()
+
+    @model_validator(mode="after")
+    def require_evidence_or_blocker(self) -> "GateResult":
+        if self.status == "PASS" and not self.evidence:
+            raise ValueError("PASS requires at least one evidence item")
+        if self.status in {"FAIL", "BLOCKED", "NO_GO"} and not self.blocking_reasons:
+            raise ValueError(f"{self.status} requires at least one blocking reason")
+        return self
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "schema_version": self.schema_version,
-            "gate": self.gate,
-            "status": self.status,
-            "generated_at_utc": self.generated_at_utc,
-            "run_id": self.run_id,
-            "summary": self.summary,
-            "metrics": self.metrics,
-            "thresholds": self.thresholds,
-            "evidence": [item.to_dict() for item in self.evidence],
-            "blocking_reasons": self.blocking_reasons,
-            "resource_requests": [item.to_dict() for item in self.resource_requests],
-        }
+        return self.model_dump(mode="json")
+
+
+AGENT_GATE_REQUIRED_FIELDS = (
+    "schema_version", "gate", "status", "generated_at_utc", "run_id", "summary",
+    "metrics", "thresholds", "evidence", "blocking_reasons", "resource_requests",
+)
 
 
 def _as_dict(result: GateResult | Mapping[str, Any]) -> dict[str, Any]:
@@ -92,52 +116,22 @@ def _as_dict(result: GateResult | Mapping[str, Any]) -> dict[str, Any]:
 def validate_gate_result(
     result: GateResult | Mapping[str, Any], expected_gate: str | None = None
 ) -> list[str]:
-    """Return deterministic validation errors; an empty list means valid."""
+    """Validate locally with Pydantic; this function never calls or retries an LLM."""
     payload = _as_dict(result)
-    errors: list[str] = []
-
-    if payload.get("schema_version") != SCHEMA_VERSION:
-        errors.append("schema_version must be 1.0")
-    gate = payload.get("gate")
-    if gate not in GATE_NAMES:
-        errors.append(f"gate must be one of {sorted(GATE_NAMES)}")
-    if expected_gate and gate != expected_gate:
-        errors.append(f"expected gate {expected_gate}, got {gate}")
-    status = payload.get("status")
-    if status not in STATUSES:
-        errors.append(f"status must be one of {sorted(STATUSES)}")
-    for field_name in ("run_id", "summary"):
-        if not isinstance(payload.get(field_name), str) or not payload[field_name].strip():
-            errors.append(f"{field_name} must be a non-empty string")
-    for field_name in ("metrics", "thresholds"):
-        if not isinstance(payload.get(field_name), dict):
-            errors.append(f"{field_name} must be an object")
-    for field_name in ("evidence", "blocking_reasons", "resource_requests"):
-        if not isinstance(payload.get(field_name), list):
-            errors.append(f"{field_name} must be an array")
-
-    if status == "PASS" and not payload.get("evidence"):
-        errors.append("PASS requires at least one evidence item")
-    if status in {"FAIL", "BLOCKED", "NO_GO"} and not payload.get("blocking_reasons"):
-        errors.append(f"{status} requires at least one blocking reason")
-
-    for index, item in enumerate(payload.get("evidence", [])):
-        if not isinstance(item, dict):
-            errors.append(f"evidence[{index}] must be an object")
-            continue
-        if item.get("type") not in EVIDENCE_TYPES:
-            errors.append(f"evidence[{index}].type is invalid")
-        if not isinstance(item.get("description"), str) or not item["description"].strip():
-            errors.append(f"evidence[{index}].description must be non-empty")
-
-    for index, item in enumerate(payload.get("resource_requests", [])):
-        if not isinstance(item, dict):
-            errors.append(f"resource_requests[{index}] must be an object")
-            continue
-        for key in ("resource", "reason"):
-            if not isinstance(item.get(key), str) or not item[key].strip():
-                errors.append(f"resource_requests[{index}].{key} must be non-empty")
-    return errors
+    if not isinstance(result, GateResult):
+        missing = [field for field in AGENT_GATE_REQUIRED_FIELDS if field not in payload]
+        if missing:
+            return ["missing required fields: " + ", ".join(missing)]
+    try:
+        validated = GateResult.model_validate(payload)
+    except ValidationError as exc:
+        return [
+            f"{'.'.join(str(part) for part in error['loc']) or 'result'}: {error['msg']}"
+            for error in exc.errors(include_url=False)
+        ]
+    if expected_gate and validated.gate != expected_gate:
+        return [f"expected gate {expected_gate}, got {validated.gate}"]
+    return []
 
 
 def assert_valid_gate_result(
@@ -176,7 +170,7 @@ def parse_gate_output(
     expected_gate: str,
     run_id: str,
 ) -> GateResult:
-    """Parse one agent response, accepting JSON embedded in surrounding prose."""
+    """Extract and validate gate JSON locally; malformed output fails closed without retry."""
     if not raw or not raw.strip():
         return blocked_result(expected_gate, run_id, "Agent returned no structured JSON output.")
     text = raw.strip()
@@ -195,49 +189,22 @@ def parse_gate_output(
         if isinstance(decoded, dict):
             candidates.insert(0, text[index : index + end])
 
-    payload: dict[str, Any] | None = None
     parse_error = "invalid JSON"
     for candidate in candidates:
         try:
             decoded = json.loads(candidate)
             if isinstance(decoded, dict):
-                decoded.setdefault("run_id", run_id)
-                decoded.setdefault("schema_version", SCHEMA_VERSION)
-                evidence = decoded.get("evidence")
-                if isinstance(evidence, dict):
-                    if isinstance(evidence.get("type"), str) and isinstance(evidence.get("description"), str):
-                        decoded["evidence"] = [evidence]
-                    else:
-                        decoded["evidence"] = [
-                            {
-                                "type": "tool_result" if "tool" in str(key).lower() else "metric",
-                                "description": f"{key}: {value}",
-                            }
-                            for key, value in evidence.items()
-                        ]
-                requests = decoded.get("resource_requests")
-                if isinstance(requests, list):
-                    decoded["resource_requests"] = [
-                        item if isinstance(item, dict) else {"resource": str(item), "reason": str(item)}
-                        for item in requests
-                    ]
+                missing = [field for field in AGENT_GATE_REQUIRED_FIELDS if field not in decoded]
+                if missing:
+                    parse_error = "missing required fields: " + ", ".join(missing)
+                    continue
                 errors = validate_gate_result(decoded, expected_gate=expected_gate)
                 if not errors:
-                    payload = decoded
-                    break
-                parse_error = "Agent JSON failed validation: " + "; ".join(errors)
+                    return GateResult.model_validate(decoded)
+                parse_error = "Pydantic validation failed: " + "; ".join(errors)
         except json.JSONDecodeError as exc:
             parse_error = f"invalid JSON: {exc.msg}"
-    if payload is None:
-        return blocked_result(expected_gate, run_id, parse_error)
-    return GateResult(
-        gate=payload["gate"], status=payload["status"], summary=payload["summary"],
-        run_id=payload["run_id"], generated_at_utc=payload["generated_at_utc"],
-        schema_version=payload["schema_version"], metrics=payload["metrics"],
-        thresholds=payload["thresholds"], evidence=[Evidence(**item) for item in payload["evidence"]],
-        blocking_reasons=payload["blocking_reasons"],
-        resource_requests=[ResourceRequest(**item) for item in payload["resource_requests"]],
-    )
+    return blocked_result(expected_gate, run_id, parse_error)
 
 
 def sha256_file(path: str | os.PathLike[str]) -> str:
