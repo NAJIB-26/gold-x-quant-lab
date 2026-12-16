@@ -7,8 +7,10 @@ import requests
 
 from llm_router import (
     FallbackLLM,
+    PROVIDERS,
     _free_openrouter_models,
     _normalize_messages,
+    _openrouter_model_candidates,
     provider_supports_tools,
     tools_preflight,
 )
@@ -67,6 +69,17 @@ class LLMRouterTests(unittest.TestCase):
         with patch("llm_router.requests.get", return_value=catalog):
             self.assertEqual(["free/tools"], _free_openrouter_models("test-key", tools_requested=True, timeout=10))
             self.assertEqual(["free/no-tools", "free/tools"], _free_openrouter_models("test-key", tools_requested=False, timeout=10))
+
+    def test_openrouter_free_router_is_used_as_single_candidate(self):
+        os.environ["MODEL_OPENROUTER"] = "openrouter/free"
+        with patch("llm_router._free_openrouter_models") as discover:
+            self.assertEqual(
+                ["openrouter/free"],
+                _openrouter_model_candidates(
+                    PROVIDERS["openrouter"], tools_requested=True, timeout=10
+                ),
+            )
+        discover.assert_not_called()
 
     def test_groq_chat_model_supports_tools_but_asr_and_guard_models_do_not(self):
         self.assertTrue(provider_supports_tools("groq", "llama-3.3-70b-versatile"))

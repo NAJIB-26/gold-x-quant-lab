@@ -246,6 +246,10 @@ def _openrouter_model_candidates(
     timeout: int,
 ) -> list[str]:
     configured = os.getenv(provider.model_env)
+    if configured and configured.strip().lower() == "openrouter/free":
+        # Delegate free-model selection to OpenRouter's router instead of
+        # sequentially trying several free models in one tool conversation.
+        return ["openrouter/free"]
     if not _is_auto_openrouter_model(configured):
         return [configured.strip()]
     api_key = os.getenv(provider.key_env or "", "")
