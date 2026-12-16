@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from checkpoint_runner import AGENT_KEYS, latest_resumable_run, run_checkpointed_crew
+from checkpoint_runner import AGENT_KEYS, input_fingerprint, latest_resumable_run, run_checkpointed_crew
 
 
 class FakeCrew:
@@ -49,6 +49,8 @@ class FakeCrew:
 
 class CheckpointRunnerTests(unittest.TestCase):
     def test_failed_stage_is_saved_and_resume_skips_completed_stage(self):
+        FakeCrew.calls = 0
+        FakeCrew.fail_once = True
         agents = {key: SimpleNamespace(role=f"Agent {index}") for index, key in enumerate(AGENT_KEYS, start=1)}
         tasks = [SimpleNamespace(agent=agents[key], description=f"task {index}", context=[])
                  for index, key in enumerate(AGENT_KEYS, start=1)]
@@ -123,6 +125,39 @@ class CheckpointRunnerTests(unittest.TestCase):
                 (root / "streamlit_wrong_data_gate/checkpoints/02_data_engineer.json").read_text()
             )
             self.assertEqual("FAILED", failed_checkpoint["status"])
+
+    def test_checkpoint_manifest_does_not_replace_final_manifest_or_input_fingerprint(self):
+        FakeCrew.calls = 0
+        FakeCrew.fail_once = True
+        agents = {key: SimpleNamespace(role=f"Agent {index}") for index, key in enumerate(AGENT_KEYS, start=1)}
+        tasks = [SimpleNamespace(agent=agents[key], description=f"task {index}", context=[])
+                 for index, key in enumerate(AGENT_KEYS, start=1)]
+        with tempfile.TemporaryDirectory() as directory, patch("checkpoint_runner.Crew", FakeCrew):
+            artifacts = Path(directory) / "artifacts"
+            input_data = artifacts / "input_data"
+            input_data.mkdir(parents=True)
+            (input_data / "gold.csv").write_text("date,close\n2026-12-16,4300\n", encoding="utf-8")
+            final_run = artifacts / "20261216T010000Z"
+            final_run.mkdir()
+            final_manifest = final_run / "run_manifest.json"
+            final_manifest.write_text('{"overall_status":"IN_PROGRESS"}\n', encoding="utf-8")
+            expected_fingerprint = input_fingerprint(artifacts)
+
+            result = run_checkpointed_crew(
+                agents=agents,
+                tasks=tasks,
+                artifacts_root=artifacts / "checkpoints",
+                input_artifacts_root=artifacts,
+                run_id="20261216T010000Z",
+            )
+
+            checkpoint_manifest = json.loads(
+                (artifacts / "checkpoints/20261216T010000Z/run_manifest.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual("FAILED", result["status"])
+            self.assertEqual(1, len(result["raw_outputs"]))
+            self.assertEqual(expected_fingerprint, checkpoint_manifest["input_fingerprint"])
+            self.assertEqual('{"overall_status":"IN_PROGRESS"}\n', final_manifest.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

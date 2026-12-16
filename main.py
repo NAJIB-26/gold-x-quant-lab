@@ -6,12 +6,12 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from crewai import Crew, Process
 from dotenv import load_dotenv
 
 from agents import build_agents
 from agent_trace import build_agent_trace
 from backtest import run_crisis_backtest_reports
+from checkpoint_runner import run_checkpointed_crew
 from gate_results import (
     Evidence,
     GateResult,
@@ -86,11 +86,6 @@ def _save_blocked_run(run_id: str, reason: str, resource: str | None = None) -> 
     # Keep CI green so the manifest, gates, and resource request are published;
     # structural artifact/test failures remain non-zero in their own steps.
     return 0
-
-
-def _raw_task_outputs(result: object) -> list[str]:
-    outputs = getattr(result, "tasks_output", []) or []
-    return [str(getattr(item, "raw", item)) for item in outputs]
 
 
 def _smoke_test_blocking_reason() -> str | None:
@@ -191,18 +186,27 @@ def main() -> int:
     try:
         agents = build_agents()
         tasks = build_tasks(agents, memory_context=memory_context)
-        crew = Crew(
-            agents=list(agents.values()),
+        runner_result = run_checkpointed_crew(
+            agents=agents,
             tasks=tasks,
-            process=Process.sequential,
-            verbose=True,
-            memory=False,
+            artifacts_root=Path("artifacts") / "checkpoints",
+            input_artifacts_root=Path("artifacts"),
+            controls={"entrypoint": "github_actions", "paper_only": True},
+            run_id=run_id,
         )
-        crew_result = crew.kickoff()
-        raw_outputs = _raw_task_outputs(crew_result)
+        raw_outputs = runner_result["raw_outputs"]
     except Exception as exc:
         reason = f"Crew execution failed before reliable gate output: {type(exc).__name__}: {exc}"
         return _save_blocked_run(run_id, reason, resource="successful CrewAI execution")
+
+    checkpoint_failure = None
+    if runner_result.get("status") == "FAILED":
+        checkpoint_failure = (
+            f"Checkpoint stopped at {runner_result.get('failed_agent')} "
+            f"(stage {runner_result.get('failed_stage')}): "
+            f"{runner_result.get('failure_reason', 'unknown failure')}"
+        )
+        print(f"CHECKPOINT_FAILURE: {checkpoint_failure}")
 
     agent_trace_path = _write_agent_trace(run_id, raw_outputs)
 
@@ -228,7 +232,15 @@ def main() -> int:
     gates: dict[str, dict] = {}
     for gate, task_index in GATE_TASK_INDEX.items():
         raw = raw_outputs[task_index] if task_index < len(raw_outputs) else None
-        parsed = parse_gate_output(raw, expected_gate=gate, run_id=run_id)
+        if checkpoint_failure and raw is None:
+            parsed = blocked_result(
+                gate,
+                run_id,
+                checkpoint_failure,
+                resource=f"completed {gate} checkpoint",
+            )
+        else:
+            parsed = parse_gate_output(raw, expected_gate=gate, run_id=run_id)
         if gate == "STRESS_GATE":
             parsed = _attach_backtest_to_stress_gate(parsed, backtest_paths)
         save_gate_result(parsed, gate_dir)
@@ -257,6 +269,9 @@ def main() -> int:
         "crisis_backtest_paths": {name: str(path) for name, path in backtest_paths.items()},
         "scenario_evaluation_paths": {name: str(path) for name, path in scenario_paths.items()},
         "agent_trace_path": str(agent_trace_path),
+        "checkpoint_status": runner_result.get("status"),
+        "failed_agent": runner_result.get("failed_agent"),
+        "failure_reason": runner_result.get("failure_reason"),
     })
 
     print("\n=== FINAL CIO DECISION ===\n")

@@ -167,6 +167,7 @@ def run_checkpointed_crew(
     controls: dict[str, Any] | None = None,
     run_id: str | None = None,
     resume_run_id: str | None = None,
+    input_artifacts_root: Path | None = None,
     publish_checkpoint: Callable[[Path, str], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run one CrewAI task at a time and resume only after verified checkpoints."""
@@ -178,7 +179,8 @@ def run_checkpointed_crew(
         run_id = _safe_run_id(run_id or datetime.now(timezone.utc).strftime("streamlit_%Y%m%dT%H%M%S%fZ"))
     run_root = artifacts_root / run_id
     run_root.mkdir(parents=True, exist_ok=True)
-    current_fingerprint = input_fingerprint(artifacts_root)
+    fingerprint_root = input_artifacts_root or artifacts_root
+    current_fingerprint = input_fingerprint(fingerprint_root)
 
     manifest_path = run_root / "run_manifest.json"
     if resume_run_id:
@@ -225,7 +227,7 @@ def run_checkpointed_crew(
             "current_stage": index,
             "last_successful_task": completed_count,
             "failed_agent": None,
-            "input_fingerprint": input_fingerprint(artifacts_root),
+            "input_fingerprint": input_fingerprint(fingerprint_root),
         })
         _write_manifest(run_root, manifest)
         try:
@@ -266,7 +268,7 @@ def run_checkpointed_crew(
                 "agent_key": agent_key,
                 "status": "COMPLETED",
                 "generated_at_utc": _now(),
-                "input_fingerprint": input_fingerprint(artifacts_root),
+                "input_fingerprint": input_fingerprint(fingerprint_root),
                 "output": output,
                 "raw_output": raw,
             }
@@ -280,7 +282,7 @@ def run_checkpointed_crew(
                 "last_successful_task": index,
                 "completed_agents": [item["agent"] for item in checkpoints],
                 "failed_agent": None,
-                "input_fingerprint": input_fingerprint(artifacts_root),
+                "input_fingerprint": input_fingerprint(fingerprint_root),
                 "resume_allowed": index < len(AGENT_KEYS),
             })
             _write_manifest(run_root, manifest)
@@ -310,7 +312,7 @@ def run_checkpointed_crew(
                 "failed_agent": getattr(agents[agent_key], "role", agent_key),
                 "failed_stage": index,
                 "resume_allowed": True,
-                "input_fingerprint": input_fingerprint(artifacts_root),
+                "input_fingerprint": input_fingerprint(fingerprint_root),
             })
             _write_manifest(run_root, manifest)
             if publish_checkpoint:
