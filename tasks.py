@@ -68,8 +68,10 @@ Call fetch_fred_series separately for each exact series ID: DFII10, DGS10, DGS2,
 For every call use start_date=\"{start_date}\" and end_date=\"{end_date}\".
 Call fetch_twelve_data_time_series with symbol=\"XAU/USD\", interval=\"1day\",
 start_date=\"{start_date}\", and end_date=\"{end_date}\".
-Then validate each returned CSV with validate_time_order_and_missingness using its date
-column (\"date\" for FRED and \"datetime\" for Twelve Data).
+Each fetch returns a compact manifest with a dataset_id and saves the full CSV as an input
+artifact. Validate each dataset by passing its exact returned dataset_id to
+validate_time_order_and_missingness (date_column=\"date\" for FRED and \"datetime\" for
+Twelve Data); never pass raw CSV rows back to the model or the validation tool.
 
 {JSON_RULES}
 Set gate=\"DATA_GATE\". Report every dataset, row count, date range, units,
