@@ -50,6 +50,10 @@ Groq يعرض في رؤوس الاستجابة عداد RPD للطلبات وTPM
 
 ويجب تعريف المجموعة نفسها لأي مزود API خارجي جديد قبل إضافته إلى `LLM_PROVIDER_ORDER`. لا تضع مفاتيح API في هذه المتغيرات؛ تبقى المفاتيح في GitHub Secrets.
 
+يمرر workflow حدود Groq وOpenRouter الاختيارية من **Actions Repository Variables** إلى الحارس: `LLM_DAILY_<PROVIDER>_TOKEN_CAP` و`LLM_DAILY_<PROVIDER>_REQUEST_CAP` و`LLM_DAILY_<PROVIDER>_RUN_TOKEN_RESERVE` و`LLM_DAILY_<PROVIDER>_RUN_REQUEST_RESERVE`. ترك المتغيرات فارغة يبقي القيم الافتراضية أعلاه. زيادة حجز tokens للتشغيل لا تزيد حصة الطلبات: يظل سقف OpenRouter المحلي 40 طلبًا يوميًا و20 لكل تشغيل افتراضيًا، ويُفحص عداد المفتاح الحي قبل كل تشغيل؛ لا ترفع احتياطي الطلبات لإجبار التشغيل.
+
+عند استخدام OpenRouter في سلسلة أدوات متعددة الخطوات، فضّل تثبيت `MODEL_OPENROUTER` على نموذج مجاني `:free` تم التحقق من tool calling عليه. الموجّه `openrouter/free` قد يختار نموذجًا أساسيًا مختلفًا في كل طلب، ما قد يغيّر سلوك استكمال استدعاءات الأدوات. تظل أي قيمة منتهية بـ`:free` خاضعة لفحص عداد الطلبات الحي.
+
 معرّفات النماذج وترتيب المزودين إعدادات غير سرية؛ يقرأها workflow من GitHub Actions Repository Variables، مثل `MODEL_GROQ` و`LLM_PROVIDER_ORDER`. خزّن مفاتيح API فقط في Secrets.
 
 ## الملفات المعدلة
