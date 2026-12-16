@@ -136,6 +136,7 @@ class StreamlitDashboardIntegrationTests(unittest.TestCase):
         self.assertIn("$4,321.50", metric_text)
         self.assertEqual(4, metric_text.count("4.250%"))
         self.assertNotIn("غير متاح", metric_text)
+        self.assertEqual(4, len(app.get("plotly_chart")))
 
     def test_operator_console_builds_isolated_blocked_report(self):
         app = self._run_app()

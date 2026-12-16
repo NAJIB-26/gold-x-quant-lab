@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
+import plotly.graph_objects as go
 import requests
 import streamlit as st
 from dotenv import load_dotenv
@@ -130,7 +131,7 @@ def _latest_observation(path: Path, date_column: str, value_column: str) -> dict
         return {
             "date": last[date_column].date().isoformat(),
             "value": float(last[value_column]),
-            "history": frame[[date_column, value_column]].tail(90).set_index(date_column),
+            "history": frame[[date_column, value_column]].set_index(date_column),
         }
     except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
         return None
@@ -149,7 +150,7 @@ def _render_market_dashboard() -> None:
     if gold:
         columns[0].metric("الذهب XAU/USD · USD/oz", f"${gold['value']:,.2f}", help=f"آخر مشاهدة: {gold['date']} · Twelve Data")
         with st.expander("سجل سعر الذهب — آخر 90 مشاهدة", expanded=False):
-            st.line_chart(gold["history"], y="close", x_label="التاريخ", y_label="USD/oz")
+            st.line_chart(gold["history"].tail(90), y="close", x_label="التاريخ", y_label="USD/oz")
     else:
         columns[0].metric("الذهب XAU/USD", "غير متاح")
 
@@ -171,6 +172,43 @@ def _render_market_dashboard() -> None:
     ]
     if missing:
         st.info("لم تتوفر بعد بعض الملفات التي جلبها الوكلاء: " + ", ".join(missing) + ". ستظهر بعد نجاح جلب البيانات وحفظها.")
+
+    st.markdown("#### الرسوم التاريخية التفاعلية لمؤشرات FRED")
+    st.caption("مرّر المؤشر لعرض القيمة والتاريخ، واسحب لتحديد فترة أو استخدم أزرار النطاق أسفل كل رسم.")
+    for series_id, label in MARKET_INDICATORS.items():
+        with st.expander(f"{series_id} · {label}", expanded=False):
+            item = macro_observations[series_id]
+            if item is None:
+                st.info(f"لا تتوفر سلسلة تاريخية صالحة لـ FRED {series_id} حتى الآن.")
+                continue
+            history = item["history"].reset_index()
+            value_column = history.columns[1]
+            figure = go.Figure(go.Scatter(
+                x=history.iloc[:, 0],
+                y=history[value_column],
+                mode="lines",
+                name=series_id,
+                line={"color": "#d4a017", "width": 2},
+                hovertemplate="%{x|%Y-%m-%d}<br>%{y:.3f}%<extra>" + series_id + "</extra>",
+            ))
+            figure.update_layout(
+                title=label,
+                xaxis={
+                    "title": "تاريخ المشاهدة",
+                    "type": "date",
+                    "rangeslider": {"visible": True},
+                    "rangeselector": {"buttons": [
+                        {"count": 1, "label": "سنة", "step": "year", "stepmode": "backward"},
+                        {"count": 5, "label": "5 سنوات", "step": "year", "stepmode": "backward"},
+                        {"step": "all", "label": "الكل"},
+                    ]},
+                },
+                yaxis={"title": "النسبة المئوية (%)", "ticksuffix": "%", "fixedrange": False},
+                hovermode="x unified",
+                margin={"l": 20, "r": 20, "t": 60, "b": 20},
+            )
+            st.plotly_chart(figure, width="stretch", key=f"fred_chart_{series_id}")
+            st.caption(f"المصدر: FRED {series_id} · آخر مشاهدة: {item['date']} · {len(history):,} مشاهدة تاريخية")
 
 
 def _persist_streamlit_run(
