@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import json
+import hashlib
 import re
 import shutil
 import subprocess
@@ -18,7 +19,7 @@ import streamlit as st
 from dotenv import load_dotenv
 from streamlit.errors import StreamlitSecretNotFoundError
 
-from audit_store import AuditStoreError, audit_store_status, publish_run
+from audit_store import AuditStoreError, audit_store_status, market_archive_status, publish_run
 from agents import build_agents
 from agent_trace import build_agent_trace
 from checkpoint_runner import ResumeBlocked, latest_resumable_run, run_checkpointed_crew
@@ -167,14 +168,52 @@ def _render_market_dashboard() -> None:
         _render_market_dashboard_content()
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _hydrate_market_archive_cache() -> dict[str, object]:
+    """Cache verified archive CSVs locally for chart rendering, at most hourly."""
+    if not market_archive_status()["configured"]:
+        return {"status": "NOT_CONFIGURED", "loaded": []}
+    from audit_store import read_verified_market_series
+
+    input_dir = Path(os.getenv("ARTIFACT_INPUT_DIR", str(ARTIFACTS_ROOT / "input_data")))
+    input_dir.mkdir(parents=True, exist_ok=True)
+    datasets = (
+        ("DFII10", "DFII10.csv"),
+        ("DGS10", "DGS10.csv"),
+        ("DGS2", "DGS2.csv"),
+        ("T10YIE", "T10YIE.csv"),
+        ("XAU_USD", "XAU_USD.csv"),
+    )
+    loaded: list[str] = []
+    errors: list[str] = []
+    for series_id, filename in datasets:
+        try:
+            content, manifest = read_verified_market_series(series_id)
+            local_path = input_dir / filename
+            manifest_path = local_path.with_suffix(".manifest.json")
+            local_hash = hashlib.sha256(local_path.read_bytes()).hexdigest() if local_path.is_file() else None
+            if local_hash != manifest.get("sha256"):
+                local_path.write_bytes(content)
+            manifest_path.write_text(
+                json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+            loaded.append(series_id)
+        except Exception as exc:
+            errors.append(f"{series_id}:{exc.__class__.__name__}")
+    return {"status": "FAILED" if errors else "READY", "loaded": loaded, "errors": errors}
+
+
 def _render_market_dashboard_content() -> None:
-    """Show saved gold and FRED observations on the homepage without API calls."""
+    """Show local market data, hydrating it from the private archive at most hourly."""
+    archive_cache = _hydrate_market_archive_cache()
     input_dir = Path(os.getenv("ARTIFACT_INPUT_DIR", str(ARTIFACTS_ROOT / "input_data")))
     st.subheader("أسعار الذهب والمؤشرات الاقتصادية")
     st.caption(
-        "أحدث المشاهدات المحفوظة من Twelve Data وFRED؛ لا تُجرى طلبات API عند فتح الصفحة. "
+        "أحدث المشاهدات المؤرشفة من Twelve Data وFRED؛ لا تُجرى طلبات إلى مزودي بيانات السوق عند فتح الصفحة. "
         "البيانات البحثية قد تكون متأخرة وليست سعرًا تنفيذيًا أو إشارة تداول."
     )
+    if archive_cache.get("status") == "FAILED":
+        st.info("تعذر تحديث نسخة العرض المحلية من الأرشيف الخاص؛ سيُعرض الملف المحلي إن توفر، ولن تُستخدم قيم بديلة.")
     gold = _latest_observation(input_dir / "XAU_USD.csv", "datetime", "close")
     if gold:
         with st.container(border=True):
@@ -404,6 +443,8 @@ st.set_page_config(
 )
 load_dotenv()
 secret_names = load_streamlit_secrets()
+os.environ.setdefault("AUDIT_STORE_GITHUB_REPO", "NAJIB-26/gold-x-quant-lab-audit")
+os.environ.setdefault("MARKET_DATA_ARCHIVE_MODE", "verified_archive")
 load_runtime_secrets()
 
 st.title("Gold X Quant Lab")
@@ -423,9 +464,8 @@ if "agent_trace" not in st.session_state:
         except (OSError, json.JSONDecodeError):
             pass
 
-missing_data = [
-    name for name in ("FRED_API_KEY", "TWELVE_DATA_API_KEY") if not os.getenv(name)
-]
+archive_status = market_archive_status()
+missing_data = [] if archive_status["configured"] else ["private verified market-data archive"]
 providers = configured_provider_names()
 llm_config = llm_configuration_snapshot()
 if "control_config" not in st.session_state:
@@ -447,9 +487,14 @@ left, right = st.columns(2)
 with left:
     st.subheader("Resource status")
     if missing_data:
-        st.error("Missing data credentials: " + ", ".join(missing_data))
+        st.error(
+            "تعذر الوصول إلى الأرشيف التاريخي الخاص. اضبط AUDIT_STORE_GITHUB_TOKEN "
+            "مع صلاحية Contents: read للمستودع الخاص. لن يُنزّل التطبيق التاريخ كاملًا مباشرة من المزودين."
+        )
     else:
-        st.success("FRED and Twelve Data credentials detected")
+        st.success(
+            "اتصال الأرشيف الخاص مُهيأ؛ ستُقرأ بيانات التشغيل منه دون استدعاء FRED أو Twelve Data."
+        )
 with right:
     st.subheader("LLM status")
     if providers:

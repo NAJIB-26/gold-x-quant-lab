@@ -14,6 +14,19 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - '.github/workflows/quant-lab.yml'
+      - '.github/workflows/market-data-archive.yml'
+      - 'audit_store.py'
+      - 'app.py'
+      - 'tasks.py'
+      - 'tools/data_tools.py'
+      - 'scripts/update_market_archive.py'
+      - 'tests/test_audit_store.py'
+      - 'tests/test_data_tools.py'
+      - 'tests/test_market_archive_update.py'
+      - 'tests/test_streamlit_integration.py'
+      - 'README.md'
 
 concurrency:
   group: gold-x-quant-lab-daily-budget
@@ -31,6 +44,11 @@ jobs:
     env:
       FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
       TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+      AUDIT_STORE_GITHUB_READ_TOKEN: ${{ secrets.AUDIT_STORE_GITHUB_READ_TOKEN || secrets.AUDIT_STORE_GITHUB_TOKEN }}
+      AUDIT_STORE_GITHUB_REPO: ${{ secrets.AUDIT_STORE_GITHUB_REPO || 'NAJIB-26/gold-x-quant-lab-audit' }}
+      AUDIT_STORE_GITHUB_BRANCH: ${{ secrets.AUDIT_STORE_GITHUB_BRANCH || 'main' }}
+      AUDIT_STORE_MARKET_DATA_ROOT: verified-market-data
+      MARKET_DATA_ARCHIVE_MODE: verified_archive
       GITHUB_TOKEN: ${{ github.token }}
 
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

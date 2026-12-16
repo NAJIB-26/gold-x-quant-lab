@@ -61,22 +61,25 @@ Archived context:
         agent=a["economist"],
     )
     t_data = Task(
-        description=f"""Acquire the required datasets using the available tools; do not infer availability
-from credentials or claim a fetch succeeded without a tool response.
+        description=f"""Load the required datasets from the private, verified historical archive.
+Do not call FRED or Twelve Data from an agent run and do not attempt a full-history API
+download. The archive updater runs separately after market close.
 
-Call fetch_fred_series separately for each exact series ID: DFII10, DGS10, DGS2, and T10YIE.
-For every call use start_date=\"{start_date}\" and end_date=\"{end_date}\".
-Call fetch_twelve_data_time_series with symbol=\"XAU/USD\", interval=\"1day\",
-start_date=\"{start_date}\", and end_date=\"{end_date}\".
-Each fetch returns a compact manifest with a dataset_id and saves the full CSV as an input
-artifact. Validate each dataset by passing its exact returned dataset_id to
-validate_time_order_and_missingness (date_column=\"date\" for FRED and \"datetime\" for
-Twelve Data); never pass raw CSV rows back to the model or the validation tool.
+Call fetch_fred_series for each exact series ID: DFII10, DGS10, DGS2, and T10YIE;
+call fetch_twelve_data_time_series with symbol=\"XAU/USD\", interval=\"1day\".
+The archive must cover the research window beginning {start_date}; the reference run date is
+{end_date}. Each tool verifies the remote CSV against its manifest SHA-256, materializes the
+CSV as an input artifact, and returns a compact provenance manifest.
+Then call validate_time_order_and_missingness with the exact dataset_id returned by each
+loader (date_column=\"date\" for FRED and \"datetime\" for Twelve Data). It must use the
+archive's previously recorded validation and integrity evidence; do not revalidate historical
+values on every run. Never pass raw CSV rows back to the model or validation tool.
 
 {JSON_RULES}
-Set gate=\"DATA_GATE\". Report every dataset, row count, date range, units,
-missingness, and tool evidence. Mark a dataset acquired only if its fetch tool returned
-data. If a call fails, add an exact resource_requests item and use BLOCKED or FAIL.
+Set gate=\"DATA_GATE\". Report every dataset, row count, date range, source, last observation,
+archived validation status, and tool evidence. Mark a dataset acquired only if its archive
+loader returned data and its manifest/checksum passed. If archive access, provenance,
+freshness, or integrity fails, add an exact resource_requests item and use BLOCKED or FAIL.
 """,
         expected_output="One valid DATA_GATE JSON object.",
         agent=a["data_engineer"],

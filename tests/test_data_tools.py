@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import tempfile
 import unittest
@@ -35,7 +36,11 @@ class DataToolsTests(unittest.TestCase):
             ]
         }
         with tempfile.TemporaryDirectory() as directory, patch.dict(
-            os.environ, {"ARTIFACT_INPUT_DIR": directory, "FRED_API_KEY": "test-key"}
+            os.environ, {
+                "ARTIFACT_INPUT_DIR": directory,
+                "FRED_API_KEY": "test-key",
+                "MARKET_DATA_ARCHIVE_MODE": "direct_api",
+            }
         ), patch("tools.data_tools.requests.get", return_value=MockResponse(payload)):
             result = json.loads(fetch_fred_series.func("DFII10", "2025-01-01", "2025-01-31"))
             csv_path = Path(directory) / "DFII10.csv"
@@ -58,7 +63,11 @@ class DataToolsTests(unittest.TestCase):
             ]
         }
         with tempfile.TemporaryDirectory() as directory, patch.dict(
-            os.environ, {"ARTIFACT_INPUT_DIR": directory, "TWELVE_DATA_API_KEY": "test-key"}
+            os.environ, {
+                "ARTIFACT_INPUT_DIR": directory,
+                "TWELVE_DATA_API_KEY": "test-key",
+                "MARKET_DATA_ARCHIVE_MODE": "direct_api",
+            }
         ), patch("tools.data_tools.requests.get", return_value=MockResponse(payload)):
             result = json.loads(
                 fetch_twelve_data_time_series.func("XAU/USD", "1day", "2025-01-01", "2025-01-31")
@@ -69,6 +78,62 @@ class DataToolsTests(unittest.TestCase):
             self.assertNotIn("2651.2", json.dumps(result))
             report = json.loads(validate_time_order_and_missingness.func("xau_usd", "datetime"))
             self.assertTrue(report["strictly_increasing"])
+
+    def test_archive_mode_loads_verified_fred_without_provider_api_call(self):
+        raw_csv = b"date,value\n2025-01-02,3.9\n2025-01-03,4.0\n"
+        manifest = {
+            "series_id": "DFII10",
+            "source": "FRED:DFII10",
+            "date_column": "date",
+            "row_count": 2,
+            "first_observation_date": "2025-01-02",
+            "last_observation_date": "2025-01-03",
+            "fetched_at_utc": "2025-01-04T00:00:00+00:00",
+            "verified_at_utc": "2025-01-04T00:00:01+00:00",
+            "sha256": hashlib.sha256(raw_csv).hexdigest(),
+            "validation": {"status": "PASS"},
+        }
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ,
+            {"ARTIFACT_INPUT_DIR": directory, "MARKET_DATA_ARCHIVE_MODE": "verified_archive"},
+        ), patch(
+            "audit_store.read_verified_market_series", return_value=(raw_csv, manifest)
+        ), patch("tools.data_tools.requests.get", side_effect=AssertionError("provider API must not be called")):
+            result = json.loads(fetch_fred_series.func("DFII10", "2008-01-01", "2025-01-03"))
+            self.assertTrue(result["archive"]["verified"])
+            self.assertEqual("FRED:DFII10", result["archive"]["source"])
+            self.assertEqual(raw_csv, (Path(directory) / "DFII10.csv").read_bytes())
+            report = json.loads(validate_time_order_and_missingness.func("fred_DFII10", "date"))
+
+        self.assertFalse(report["historical_rows_revalidated"])
+        self.assertEqual(2, report["rows"])
+        self.assertTrue(report["strictly_increasing"])
+
+    def test_archive_mode_accepts_only_the_archived_daily_gold_series(self):
+        raw_csv = b"datetime,open,close\n2025-01-02,2640.0,2641.0\n"
+        manifest = {
+            "series_id": "XAU_USD",
+            "source": "Twelve Data:XAU/USD:1day",
+            "date_column": "datetime",
+            "row_count": 1,
+            "first_observation_date": "2025-01-02",
+            "last_observation_date": "2025-01-02",
+            "fetched_at_utc": "2025-01-03T00:00:00+00:00",
+            "verified_at_utc": "2025-01-03T00:00:01+00:00",
+            "sha256": hashlib.sha256(raw_csv).hexdigest(),
+            "validation": {"status": "PASS"},
+        }
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ,
+            {"ARTIFACT_INPUT_DIR": directory, "MARKET_DATA_ARCHIVE_MODE": "verified_archive"},
+        ), patch(
+            "audit_store.read_verified_market_series", return_value=(raw_csv, manifest)
+        ), patch("tools.data_tools.requests.get", side_effect=AssertionError("provider API must not be called")):
+            result = json.loads(
+                fetch_twelve_data_time_series.func("XAU/USD", "1day", "2008-01-01", "2025-01-02")
+            )
+        self.assertTrue(result["archive"]["verified"])
+        self.assertEqual("xau_usd", result["dataset_id"])
 
     def test_validator_rejects_unknown_or_path_traversal_dataset_ids(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(

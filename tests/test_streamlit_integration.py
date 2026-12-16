@@ -32,6 +32,12 @@ class StreamlitDashboardIntegrationTests(unittest.TestCase):
         "MODEL_OLLAMA",
         "FRED_API_KEY",
         "TWELVE_DATA_API_KEY",
+        "AUDIT_STORE_GITHUB_TOKEN",
+        "AUDIT_STORE_GITHUB_READ_TOKEN",
+        "AUDIT_STORE_GITHUB_REPO",
+        "AUDIT_STORE_GITHUB_BRANCH",
+        "AUDIT_STORE_MARKET_DATA_ROOT",
+        "MARKET_DATA_ARCHIVE_MODE",
     )
 
     def setUp(self) -> None:

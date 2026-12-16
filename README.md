@@ -92,11 +92,15 @@ python scripts/streamlit_health_monitor.py \
 
 التشغيل البحثي الكامل يتم عبر **GitHub Actions** على خادم `ubuntu-latest`، وليس على جهاز المستخدم. افتح تبويب **Actions**، اختر **Gold X Quant Lab**، ثم اضغط **Run workflow**. بعد انتهاء التشغيل حمّل ملف `gold-x-quant-lab-report-*` من قسم **Artifacts** لرؤية تقرير CIO.
 
-أضف مفاتيح البيانات ومزود النموذج في **Settings → Secrets and variables → Actions**. المفاتيح المطلوبة هي `FRED_API_KEY` و`TWELVE_DATA_API_KEY` و`OPENROUTER_API_KEY`. الإعداد الافتراضي هو `LLM_PROVIDER_ORDER=openrouter` و`MODEL_OPENROUTER=auto`: يكتشف الـRouter النماذج المجانية الحالية من OpenRouter ويدوّر عددًا محدودًا منها عند `429` أو فشل قابل لإعادة المحاولة. يمكن تثبيت نموذج محدد عند الحاجة عبر `MODEL_OPENROUTER`. يمكن تفعيل Gemini من Google AI Studio اختياريًا عبر `LLM_PROVIDER_ORDER=gemini,openrouter` و`MODEL_GEMINI`، لكن native tool calling لـGemini معطل مؤقتًا حتى اعتماد adapter خاص بـ`thought_signature`. قبل CrewAI ينفذ workflow اختبارًا متعدد الجولات للأداة، وإذا فشل يسجل `RESOURCE_REQUEST` ولا يبدأ الوكلاء.
+أضف مفاتيح مزود النموذج في **Settings → Secrets and variables → Actions**؛ مفاتيح `FRED_API_KEY` و`TWELVE_DATA_API_KEY` تُستخدم فقط بواسطة workflow تحديث الأرشيف. أضف `AUDIT_STORE_GITHUB_TOKEN` كـ fine-grained token بصلاحية **Contents: Read and write** على مستودع `NAJIB-26/gold-x-quant-lab-audit` لاستخدامه من updater. أضف `AUDIT_STORE_GITHUB_READ_TOKEN` بصلاحية **Contents: Read** لتشغيل Quant؛ إن لم تضفه سيستخدم workflow رمز الكتابة كاحتياطي. يمكن تحديد `AUDIT_STORE_GITHUB_REPO` و`AUDIT_STORE_GITHUB_BRANCH` اختياريًا؛ القيمة الافتراضية للمستودع والفرع هي `NAJIB-26/gold-x-quant-lab-audit` و`main`.
+
+شغّل **Verified Market Data Archive → Run workflow → mode=bootstrap** مرة واحدة لتهيئة البيانات من 2008، ثم يحدّث الجدول `verified-market-data/` بعد إغلاق الجلسات في أيام العمل. تحديث الأرشيف منفصل عن تشغيل الوكلاء ولا يستدعي LLM. بعد التهيئة، أدوات Data Engineer تقرأ CSV وmanifest الخاصين ولا تستدعي FRED/Twelve Data. عند غياب الأرشيف أو فشل صلاحية الوصول، يتوقف التشغيل بدل الرجوع تلقائيًا إلى جلب التاريخ كاملًا.
+
+تظل إعدادات LLM مستقلة: المفتاح المطلوب هو `OPENROUTER_API_KEY` (أو مزود آخر مهيأ). الإعداد الافتراضي هو `LLM_PROVIDER_ORDER=openrouter` و`MODEL_OPENROUTER=auto`: يكتشف الـRouter النماذج المجانية الحالية من OpenRouter ويدوّر عددًا محدودًا منها عند `429` أو فشل قابل لإعادة المحاولة. قبل CrewAI ينفذ workflow اختبارًا متعدد الجولات للأداة، وإذا فشل يسجل `RESOURCE_REQUEST` ولا يبدأ الوكلاء.
 
 ### Streamlit Cloud secrets
 
-يقرأ التطبيق القيم من `st.secrets` قبل فحص الجاهزية. يلزم `FRED_API_KEY` و`TWELVE_DATA_API_KEY` ومفتاح مزود واحد على الأقل مع قيمة `MODEL_*` المقابلة قبل تفعيل زر التشغيل. استخدم `GROQ_API_KEY` لمفتاح Groq، وليس `GROK_API_KEY`. يقبل `LLM_PROVIDER_ORDER` قائمة مرتبة مفصولة بفواصل مثل `groq,openrouter` لتحديد المزوّد الأساسي والاحتياطي. عند تغيير الأسماء أو النماذج في Secrets، احفظ الإعدادات وانتظر اكتمال إعادة بناء التطبيق.
+يقرأ التطبيق القيم من `st.secrets` قبل فحص الجاهزية. أضف `AUDIT_STORE_GITHUB_READ_TOKEN` بصلاحية Contents: Read للوصول إلى الأرشيف الخاص. إذا أردت أيضًا حفظ سجلات Streamlit الدائمة، أضف `AUDIT_STORE_GITHUB_TOKEN` بصلاحية Contents: Read and write. لا يحتاج تشغيل الوكلاء إلى `FRED_API_KEY` أو `TWELVE_DATA_API_KEY` بعد تهيئة الأرشيف. يلزم أيضًا مفتاح مزود LLM مع قيمة `MODEL_*` المقابلة. استخدم `GROQ_API_KEY` لمفتاح Groq، وليس `GROK_API_KEY`.
 
 ## Free Claude Code (FCC)
 

@@ -1,0 +1,68 @@
+name: Verified Market Data Archive
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Bootstrap full history once, or update from each series' saved cursor
+        required: true
+        type: choice
+        default: update
+        options:
+          - bootstrap
+          - update
+  schedule:
+    # 06:30 UTC Tue-Sat follows the previous US weekday's XAU/USD daily close.
+    # FRED series may publish on different days; an empty observation window is a no-op.
+    - cron: '30 6 * * 2-6'
+
+concurrency:
+  group: verified-market-data-archive
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  update-archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+      TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+      AUDIT_STORE_GITHUB_TOKEN: ${{ secrets.AUDIT_STORE_GITHUB_TOKEN }}
+      AUDIT_STORE_GITHUB_REPO: ${{ secrets.AUDIT_STORE_GITHUB_REPO || 'NAJIB-26/gold-x-quant-lab-audit' }}
+      AUDIT_STORE_GITHUB_BRANCH: ${{ secrets.AUDIT_STORE_GITHUB_BRANCH || 'main' }}
+      AUDIT_STORE_MARKET_DATA_ROOT: verified-market-data
+      ARCHIVE_MODE: ${{ github.event_name == 'schedule' && 'update' || inputs.mode }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install minimal updater dependency
+        run: python -m pip install requests==2.34.2
+
+      - name: Check configuration without printing secrets
+        run: |
+          python - <<'PY'
+          import os
+          needed = (
+              "FRED_API_KEY",
+              "TWELVE_DATA_API_KEY",
+              "AUDIT_STORE_GITHUB_TOKEN",
+              "AUDIT_STORE_GITHUB_REPO",
+          )
+          missing = [name for name in needed if not os.getenv(name, "").strip()]
+          if missing:
+              raise SystemExit("Missing required repository secrets/configuration: " + ", ".join(missing))
+          print("Provider and private archive configuration is present; secret values are not displayed.")
+          PY
+
+      - name: Bootstrap or append verified observations
+        run: python scripts/update_market_archive.py --mode "$ARCHIVE_MODE"
