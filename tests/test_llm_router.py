@@ -221,6 +221,43 @@ class LLMRouterTests(unittest.TestCase):
         sleep.assert_called_once_with(3.96)
         self.assertEqual(2048, post.call_args.kwargs["json"]["max_tokens"])
 
+    def test_groq_fixed_otpm_capacity_error_skips_same_request_retries(self):
+        os.environ["LLM_PROVIDER_ORDER"] = "groq"
+        os.environ["GROQ_API_KEY"] = "test-groq"
+        os.environ["MODEL_GROQ"] = "qwen/qwen3.8-27b"
+        response = FakeResponse(429, {"error": {
+            "message": "Request too large: output tokens per minute Limit 1000, Requested 1487; reduce max_tokens.",
+            "type": "tokens", "code": "rate_limit_exceeded",
+        }})
+        with patch("llm_router.requests.post", return_value=response) as post, patch(
+            "llm_router.time.sleep"
+        ) as sleep:
+            llm = FallbackLLM(timeout=10)
+            with self.assertRaisesRegex(RuntimeError, "non_retryable_fixed_capacity"):
+                llm.call("Reply briefly")
+
+        self.assertEqual(1, post.call_count)
+        sleep.assert_not_called()
+
+    def test_groq_fixed_capacity_error_moves_to_fallback_provider(self):
+        os.environ["LLM_PROVIDER_ORDER"] = "groq,openrouter"
+        os.environ["GROQ_API_KEY"] = "test-groq"
+        os.environ["MODEL_GROQ"] = "qwen/qwen3.8-27b"
+        os.environ["MODEL_OPENROUTER"] = "test/fallback-model"
+        fixed_limit = FakeResponse(429, {"error": {
+            "message": "Request too large for output tokens per minute: Limit 1000, Requested 1487",
+            "code": "rate_limit_exceeded",
+        }})
+        success = FakeResponse(200, {"choices": [{"message": {"content": "LLM_OK"}}]})
+        with patch("llm_router.requests.post", side_effect=[fixed_limit, success]) as post:
+            llm = FallbackLLM(timeout=10)
+            self.assertEqual("LLM_OK", llm.call("Reply briefly"))
+
+        self.assertEqual(2, post.call_count)
+        self.assertEqual("qwen/qwen3.8-27b", post.call_args_list[0].kwargs["json"]["model"])
+        self.assertEqual("test/fallback-model", post.call_args_list[1].kwargs["json"]["model"])
+        self.assertEqual("openrouter", llm.last_provider)
+
     def test_message_normalization_enforces_total_char_limit(self):
         os.environ["LLM_MAX_INPUT_CHARS"] = "100"
         messages = [

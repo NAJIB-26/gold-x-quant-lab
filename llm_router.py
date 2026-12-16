@@ -80,6 +80,20 @@ PROVIDERS = {
 RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 
 
+def _is_fixed_capacity_limit(response: requests.Response) -> bool:
+    """Detect provider errors where the same request cannot fit a fixed limit."""
+    detail = _response_detail(response)
+    requested = re.search(r"requested\s+(\d+)", detail, re.IGNORECASE)
+    limit = re.search(r"limit\s+(\d+)", detail, re.IGNORECASE)
+    return bool(
+        response.status_code == 429
+        and requested
+        and limit
+        and int(requested.group(1)) > int(limit.group(1))
+        and re.search(r"request too large|tokens? per minute|\b(?:otpm|tpm)\b", detail, re.IGNORECASE)
+    )
+
+
 class ProviderFailure(RuntimeError):
     """A provider-specific failure safe to hand off to the next provider."""
 
@@ -384,6 +398,8 @@ def _response_detail(response: requests.Response) -> str:
 
 def _retry_delay(response: requests.Response, attempt: int) -> float | None:
     """Return a bounded delay only when a retry is likely to recover."""
+    if _is_fixed_capacity_limit(response):
+        return None
     if response.status_code not in RETRYABLE_STATUS:
         return None
     headers = getattr(response, "headers", {}) or {}
@@ -538,7 +554,12 @@ class FallbackLLM(BaseLLM):
                 time.sleep(delay)
 
             if response.status_code >= 400:
-                category = "retryable" if response.status_code in RETRYABLE_STATUS else "non_retryable"
+                category = (
+                    "non_retryable_fixed_capacity"
+                    if _is_fixed_capacity_limit(response)
+                    else "retryable" if response.status_code in RETRYABLE_STATUS
+                    else "non_retryable"
+                )
                 raise ProviderFailure(
                     f"{provider.name}:{response.status_code}:{category}:{_response_detail(response)}"
                 )
