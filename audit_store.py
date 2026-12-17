@@ -255,8 +255,9 @@ def _commit_files(files: Mapping[str, bytes], message: str) -> None:
     """Commit multiple archive files in one ref update (atomic from readers' view)."""
     branch = os.getenv("AUDIT_STORE_GITHUB_BRANCH", DEFAULT_AUDIT_BRANCH)
     branch_path = quote(branch, safe="/")
-    ref_path = f"git/ref/heads/{branch_path}"
-    ref_response = _api_request("GET", ref_path)
+    get_ref_path = f"git/ref/heads/{branch_path}"
+    update_ref_path = f"git/refs/heads/{branch_path}"
+    ref_response = _api_request("GET", get_ref_path)
     parent_sha: str | None = None
     base_tree: str | None = None
     if ref_response.status_code == 409:
@@ -283,7 +284,7 @@ def _commit_files(files: Mapping[str, bytes], message: str) -> None:
         )
         if seed_response.status_code not in {200, 201}:
             raise _response_error(seed_response, "initialize empty archive repository")
-        ref_response = _api_request("GET", ref_path)
+        ref_response = _api_request("GET", get_ref_path)
 
     if ref_response.status_code == 200:
         parent_sha = ref_response.json()["object"]["sha"]
@@ -328,7 +329,7 @@ def _commit_files(files: Mapping[str, bytes], message: str) -> None:
 
     if parent_sha:
         update_ref = _api_request(
-            "PATCH", ref_path, payload={"sha": new_sha, "force": False}
+            "PATCH", update_ref_path, payload={"sha": new_sha, "force": False}
         )
         if update_ref.status_code in {409, 422}:
             raise MarketArchiveConflict("Market archive branch changed concurrently; retry the update")

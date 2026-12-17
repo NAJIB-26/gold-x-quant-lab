@@ -267,7 +267,7 @@ class AuditStoreTests(unittest.TestCase):
         self.assertEqual("contents/verified-market-data/README.md", request.call_args_list[1].args[1])
         self.assertEqual("main", request.call_args_list[1].kwargs["payload"]["branch"])
         self.assertEqual("PATCH", request.call_args_list[-1].args[0])
-        self.assertEqual("git/ref/heads/main", request.call_args_list[-1].args[1])
+        self.assertEqual("git/refs/heads/main", request.call_args_list[-1].args[1])
 
 
 if __name__ == "__main__":
