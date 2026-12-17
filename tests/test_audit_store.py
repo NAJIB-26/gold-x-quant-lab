@@ -244,11 +244,14 @@ class AuditStoreTests(unittest.TestCase):
 
         responses = [
             Response(409, {"message": "Git Repository is empty."}),
+            Response(201, {"commit": {"sha": "seed-commit"}}),
+            Response(200, {"object": {"sha": "seed-commit"}}),
+            Response(200, {"tree": {"sha": "seed-tree"}}),
             Response(201, {"sha": "blob-csv"}),
             Response(201, {"sha": "blob-manifest"}),
             Response(201, {"sha": "tree-sha"}),
             Response(201, {"sha": "commit-sha"}),
-            Response(201, {"ref": "refs/heads/main"}),
+            Response(200, {"ref": "refs/heads/main"}),
         ]
         with patch("audit_store._api_request", side_effect=responses) as request:
             _commit_files(
@@ -259,10 +262,12 @@ class AuditStoreTests(unittest.TestCase):
                 "data: initialize market archive",
             )
 
-        self.assertEqual(6, request.call_count)
-        self.assertEqual("POST", request.call_args.args[0])
-        self.assertEqual("git/refs", request.call_args.args[1])
-        self.assertEqual("refs/heads/main", request.call_args.kwargs["payload"]["ref"])
+        self.assertEqual(9, request.call_count)
+        self.assertEqual("PUT", request.call_args_list[1].args[0])
+        self.assertEqual("contents/verified-market-data/README.md", request.call_args_list[1].args[1])
+        self.assertEqual("main", request.call_args_list[1].kwargs["payload"]["branch"])
+        self.assertEqual("PATCH", request.call_args_list[-1].args[0])
+        self.assertEqual("git/ref/heads/main", request.call_args_list[-1].args[1])
 
 
 if __name__ == "__main__":

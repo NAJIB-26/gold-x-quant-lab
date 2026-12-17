@@ -259,19 +259,38 @@ def _commit_files(files: Mapping[str, bytes], message: str) -> None:
     ref_response = _api_request("GET", ref_path)
     parent_sha: str | None = None
     base_tree: str | None = None
-    if ref_response.status_code == 200:
-        parent_sha = ref_response.json()["object"]["sha"]
-        commit_response = _api_request("GET", f"git/commits/{parent_sha}")
-        if commit_response.status_code != 200:
-            raise _response_error(commit_response, "read branch commit")
-        base_tree = commit_response.json()["tree"]["sha"]
-    elif ref_response.status_code == 409:
+    if ref_response.status_code == 409:
         try:
             empty_repository = ref_response.json().get("message") == "Git Repository is empty."
         except (ValueError, AttributeError):
             empty_repository = False
         if not empty_repository:
             raise _response_error(ref_response, "read branch ref")
+        seed_path = f"{_market_root()}/README.md"
+        seed_text = (
+            "# Verified Market Data Archive\n\n"
+            "This private repository stores validated market-series CSV files and manifests. "
+            "The updater maintains each CSV/manifest pair atomically; do not edit generated files manually.\n"
+        )
+        seed_response = _api_request(
+            "PUT",
+            f"contents/{quote(seed_path, safe='/')}",
+            payload={
+                "message": "chore: initialize verified market-data archive",
+                "content": base64.b64encode(seed_text.encode("utf-8")).decode("ascii"),
+                "branch": branch,
+            },
+        )
+        if seed_response.status_code not in {200, 201}:
+            raise _response_error(seed_response, "initialize empty archive repository")
+        ref_response = _api_request("GET", ref_path)
+
+    if ref_response.status_code == 200:
+        parent_sha = ref_response.json()["object"]["sha"]
+        commit_response = _api_request("GET", f"git/commits/{parent_sha}")
+        if commit_response.status_code != 200:
+            raise _response_error(commit_response, "read branch commit")
+        base_tree = commit_response.json()["tree"]["sha"]
     elif ref_response.status_code != 404:
         raise _response_error(ref_response, "read branch ref")
 
