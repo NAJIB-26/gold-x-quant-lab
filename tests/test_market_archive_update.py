@@ -2,8 +2,15 @@ from __future__ import annotations
 
 import os
 import unittest
+from datetime import date
+from unittest.mock import patch
 
-from scripts.update_market_archive import ProviderDataError, _require_env, _validate_rows
+from scripts.update_market_archive import (
+    ProviderDataError,
+    _require_env,
+    _twelve_data_rows,
+    _validate_rows,
+)
 
 
 class MarketArchiveUpdateTests(unittest.TestCase):
@@ -48,6 +55,37 @@ class MarketArchiveUpdateTests(unittest.TestCase):
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
+
+    def test_twelve_data_date_range_omits_outputsize_and_parses_provider_error(self):
+        class Response:
+            status_code = 400
+
+            @staticmethod
+            def json():
+                return {"code": 400, "message": "Invalid range"}
+
+        with patch("scripts.update_market_archive.requests.get", return_value=Response()) as get:
+            with self.assertRaisesRegex(ProviderDataError, r"HTTP 400 \(code 400: Invalid range\)"):
+                _twelve_data_rows(date(2026, 12, 17), date(2026, 12, 17), "test-secret")
+
+        params = get.call_args.kwargs["params"]
+        self.assertEqual("2026-12-17", params["start_date"])
+        self.assertEqual("2026-12-17", params["end_date"])
+        self.assertNotIn("outputsize", params)
+
+    def test_twelve_data_error_redacts_api_key(self):
+        class Response:
+            status_code = 400
+
+            @staticmethod
+            def json():
+                return {"code": 400, "message": "Rejected test-secret"}
+
+        with patch("scripts.update_market_archive.requests.get", return_value=Response()):
+            with self.assertRaises(ProviderDataError) as raised:
+                _twelve_data_rows(date(2026, 12, 17), date(2026, 12, 17), "test-secret")
+        self.assertNotIn("test-secret", str(raised.exception))
+        self.assertIn("[REDACTED]", str(raised.exception))
 
 
 if __name__ == "__main__":

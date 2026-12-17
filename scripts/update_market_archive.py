@@ -118,7 +118,6 @@ def _twelve_data_rows(start: date, end: date, api_key: str) -> list[dict[str, st
                 "interval": "1day",
                 "start_date": start.isoformat(),
                 "end_date": end.isoformat(),
-                "outputsize": 5000,
                 "format": "JSON",
                 "apikey": api_key,
             },
@@ -127,7 +126,17 @@ def _twelve_data_rows(start: date, end: date, api_key: str) -> list[dict[str, st
     except requests.RequestException as exc:
         raise ProviderDataError(f"Twelve Data XAU/USD request failed ({exc.__class__.__name__})") from exc
     if response.status_code != 200:
-        raise ProviderDataError(f"Twelve Data XAU/USD request failed with HTTP {response.status_code}")
+        try:
+            error_payload = response.json()
+        except ValueError:
+            error_payload = {}
+        provider_code = error_payload.get("code", "unknown") if isinstance(error_payload, dict) else "unknown"
+        provider_message = error_payload.get("message", "") if isinstance(error_payload, dict) else ""
+        safe_message = " ".join(str(provider_message).replace(api_key, "[REDACTED]").split())[:300]
+        detail = f" (code {provider_code}: {safe_message})" if safe_message else f" (code {provider_code})"
+        raise ProviderDataError(
+            f"Twelve Data XAU/USD request failed with HTTP {response.status_code}{detail}"
+        )
     try:
         payload: dict[str, Any] = response.json()
     except ValueError as exc:
