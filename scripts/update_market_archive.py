@@ -10,6 +10,7 @@ import argparse
 import math
 import os
 import sys
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,31 @@ FRED_SERIES = ("DFII10", "DGS10", "DGS2", "T10YIE")
 TWELVE_SERIES_ID = "XAU_USD"
 TWELVE_SYMBOL = "XAU/USD"
 REQUEST_TIMEOUT_SECONDS = 45
+
+
+RETRY_STATUS = {429, 500, 502, 503, 504}
+RETRY_DELAYS_SECONDS = (3, 10, 30)
+
+
+def _get(url: str, *, params: dict[str, Any], timeout: int) -> requests.Response:
+    """GET with bounded retries for transient provider failures (5xx, 429, network).
+
+    4xx responses other than 429 are real request errors and are returned at once.
+    Retries sleep 3/10/30 s, so a stuck provider fails the run after ~45 s of waiting.
+    """
+    attempts = len(RETRY_DELAYS_SECONDS) + 1
+    for attempt in range(attempts):
+        last = attempt == attempts - 1
+        try:
+            response = requests.get(url, params=params, timeout=timeout)
+        except requests.RequestException:
+            if last:
+                raise
+        else:
+            if response.status_code not in RETRY_STATUS or last:
+                return response
+        time.sleep(RETRY_DELAYS_SECONDS[attempt])
+    raise AssertionError("unreachable")
 
 
 class ProviderDataError(RuntimeError):
@@ -78,7 +104,7 @@ def _validate_rows(rows: list[dict[str, str]], date_column: str, label: str) -> 
 
 def _fred_rows(series_id: str, start: date, end: date, api_key: str) -> list[dict[str, str]]:
     try:
-        response = requests.get(
+        response = _get(
             "https://api.stlouisfed.org/fred/series/observations",
             params={
                 "series_id": series_id,
@@ -109,18 +135,38 @@ def _fred_rows(series_id: str, start: date, end: date, api_key: str) -> list[dic
     return _validate_rows(rows, "date", f"FRED:{series_id}")
 
 
-def _twelve_data_rows(start: date, end: date, api_key: str) -> list[dict[str, str]]:
+TWELVE_MAX_ROWS = 5000
+TWELVE_RECENT_BARS = 60
+TWELVE_CHUNK_DAYS = 365
+
+
+def _twelve_params(start: date | None, end: date | None, api_key: str, outputsize: int | None) -> dict[str, Any]:
+    params: dict[str, Any] = {"symbol": TWELVE_SYMBOL, "interval": "1day", "format": "JSON", "apikey": api_key}
+    if outputsize is not None:
+        params["outputsize"] = outputsize  # recent bars; no date window
+    else:
+        params["start_date"] = start.isoformat()
+        params["end_date"] = end.isoformat()
+    return params
+
+
+def _check_ohlc(row: dict[str, str]) -> None:
+    """Reject physically impossible candles: the archive is append-only."""
     try:
-        response = requests.get(
+        o, h, l, c = (float(row[k]) for k in ("open", "high", "low", "close"))
+    except (KeyError, ValueError):
+        return
+    if h < max(o, c, l) or l > min(o, c, h) or min(o, h, l, c) <= 0:
+        raise ProviderDataError(f"Twelve Data:XAU/USD: inconsistent OHLC in candle {row.get('datetime')}")
+
+
+def _twelve_data_rows(
+    start: date | None, end: date | None, api_key: str, *, outputsize: int | None = None
+) -> list[dict[str, str]]:
+    try:
+        response = _get(
             "https://api.twelvedata.com/time_series",
-            params={
-                "symbol": TWELVE_SYMBOL,
-                "interval": "1day",
-                "start_date": start.isoformat(),
-                "end_date": end.isoformat(),
-                "format": "JSON",
-                "apikey": api_key,
-            },
+            params=_twelve_params(start, end, api_key, outputsize),
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except requests.RequestException as exc:
@@ -149,7 +195,37 @@ def _twelve_data_rows(start: date, end: date, api_key: str) -> list[dict[str, st
         if not isinstance(item, dict):
             raise ProviderDataError("Twelve Data returned a malformed candle")
         rows.append({str(k): str(v).strip() for k, v in item.items()})
-    return _validate_rows(rows, "datetime", "Twelve Data:XAU/USD")
+    if len(rows) >= TWELVE_MAX_ROWS:
+        # The provider silently drops the oldest bars at its cap; never archive a truncated window.
+        raise ProviderDataError("Twelve Data XAU/USD response hit the row cap; request a smaller window")
+    validated = _validate_rows(rows, "datetime", "Twelve Data:XAU/USD")
+    for row in validated:
+        _check_ohlc(row)
+    return validated
+
+
+def _twelve_data_collect(start: date, today: date, api_key: str) -> list[dict[str, str]]:
+    """Complete daily candles from ``start`` through yesterday (UTC).
+
+    Today's candle is still forming and the archive is immutable, so it is never fetched
+    or kept. Short catch-ups use ``outputsize`` (a same-day or one-day date window is
+    rejected by the provider); long bootstraps use year-sized windows below the row cap.
+    """
+    last_complete = today - timedelta(days=1)
+    if start > last_complete:
+        return []
+    if (last_complete - start).days < TWELVE_RECENT_BARS // 2:
+        recent = _twelve_data_rows(None, None, api_key, outputsize=TWELVE_RECENT_BARS)
+        return [r for r in recent if start.isoformat() <= r["datetime"] <= last_complete.isoformat()]
+    rows: list[dict[str, str]] = []
+    cursor = start
+    while cursor <= last_complete:
+        window_end = min(cursor + timedelta(days=TWELVE_CHUNK_DAYS - 1), last_complete)
+        if window_end > cursor:
+            rows.extend(_twelve_data_rows(cursor, window_end, api_key))
+        cursor = window_end + timedelta(days=1)
+    by_date = {r["datetime"]: r for r in rows}
+    return [by_date[d] for d in sorted(by_date) if d <= last_complete.isoformat()]
 
 
 def _cursor(series_id: str, bootstrap: bool) -> date:
@@ -184,6 +260,9 @@ def update(mode: str, end_date: date | None = None) -> dict[str, Any]:
     if end < BOOTSTRAP_START:
         raise ValueError("end date precedes the configured archive start")
 
+    # Phase 1: fetch every series before committing any, so a late provider failure
+    # cannot leave the archive with series that end on different dates.
+    fetched: dict[str, tuple[list[dict[str, str]], str, str]] = {}
     results: dict[str, Any] = {}
     for series_id in FRED_SERIES:
         start = _cursor(series_id, bootstrap=(mode == "bootstrap"))
@@ -191,24 +270,20 @@ def update(mode: str, end_date: date | None = None) -> dict[str, Any]:
             results[series_id] = {"status": "NO_NEW_DATA", "appended_rows": 0}
             continue
         rows = _fred_rows(series_id, start, end, os.environ["FRED_API_KEY"].strip())
-        results[series_id] = append_verified_market_series(
-            series_id,
-            rows,
-            source=f"FRED:{series_id}",
-            date_column="date",
-        )
+        fetched[series_id] = (rows, f"FRED:{series_id}", "date")
 
     start = _cursor(TWELVE_SERIES_ID, bootstrap=(mode == "bootstrap"))
-    if start <= end:
-        rows = _twelve_data_rows(start, end, os.environ["TWELVE_DATA_API_KEY"].strip())
-        results[TWELVE_SERIES_ID] = append_verified_market_series(
-            TWELVE_SERIES_ID,
-            rows,
-            source=f"Twelve Data:{TWELVE_SYMBOL}:1day",
-            date_column="datetime",
-        )
+    gold_rows = _twelve_data_collect(start, end, os.environ["TWELVE_DATA_API_KEY"].strip())
+    if gold_rows:
+        fetched[TWELVE_SERIES_ID] = (gold_rows, f"Twelve Data:{TWELVE_SYMBOL}:1day", "datetime")
     else:
         results[TWELVE_SERIES_ID] = {"status": "NO_NEW_DATA", "appended_rows": 0}
+
+    # Phase 2: append.
+    for series_id, (rows, source, date_column) in fetched.items():
+        results[series_id] = append_verified_market_series(
+            series_id, rows, source=source, date_column=date_column
+        )
     return results
 
 

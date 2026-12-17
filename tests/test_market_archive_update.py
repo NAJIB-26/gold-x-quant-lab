@@ -7,10 +7,29 @@ from unittest.mock import patch
 
 from scripts.update_market_archive import (
     ProviderDataError,
+    _fred_rows,
     _require_env,
+    _twelve_data_collect,
     _twelve_data_rows,
     _validate_rows,
 )
+
+
+def _candles(*days, bad=False):
+    return [
+        {"datetime": d, "open": "2650", "high": "2640" if bad else "2660", "low": "2640", "close": "2655"}
+        for d in days
+    ]
+
+
+class _Ok:
+    status_code = 200
+
+    def __init__(self, values):
+        self._values = values
+
+    def json(self):
+        return {"status": "ok", "values": self._values}
 
 
 class MarketArchiveUpdateTests(unittest.TestCase):
@@ -86,6 +105,87 @@ class MarketArchiveUpdateTests(unittest.TestCase):
                 _twelve_data_rows(date(2026, 12, 17), date(2026, 12, 17), "test-secret")
         self.assertNotIn("test-secret", str(raised.exception))
         self.assertIn("[REDACTED]", str(raised.exception))
+
+
+class TwelveDataCollectTests(unittest.TestCase):
+    def test_same_day_catch_up_uses_outputsize_not_a_date_window(self):
+        values = _candles("2026-12-16", "2026-12-15", "2026-12-14")
+        with patch("scripts.update_market_archive.requests.get", return_value=_Ok(values)) as get:
+            rows = _twelve_data_collect(date(2026, 12, 16), date(2026, 12, 17), "k")
+        params = get.call_args.kwargs["params"]
+        self.assertIn("outputsize", params)
+        self.assertNotIn("start_date", params)
+        self.assertEqual(["2026-12-16"], [r["datetime"] for r in rows])
+
+    def test_todays_forming_candle_is_never_archived(self):
+        values = _candles("2026-12-17", "2026-12-16")
+        with patch("scripts.update_market_archive.requests.get", return_value=_Ok(values)):
+            rows = _twelve_data_collect(date(2026, 12, 16), date(2026, 12, 17), "k")
+        self.assertEqual(["2026-12-16"], [r["datetime"] for r in rows])
+
+    def test_nothing_to_fetch_when_cursor_is_today(self):
+        with patch("scripts.update_market_archive.requests.get") as get:
+            rows = _twelve_data_collect(date(2026, 12, 17), date(2026, 12, 17), "k")
+        self.assertEqual([], rows)
+        get.assert_not_called()
+
+    def test_bootstrap_is_split_into_windows_below_row_cap(self):
+        with patch("scripts.update_market_archive.requests.get", return_value=_Ok(_candles("2008-01-02"))) as get:
+            _twelve_data_collect(date(2008, 1, 1), date(2026, 12, 17), "k")
+        self.assertGreater(get.call_count, 15)
+        for call in get.call_args_list:
+            p = call.kwargs["params"]
+            span = (date.fromisoformat(p["end_date"]) - date.fromisoformat(p["start_date"])).days
+            self.assertLessEqual(span, 365)
+
+    def test_row_cap_is_refused_instead_of_truncating_history(self):
+        values = [{"datetime": f"{2000 + i // 366}-01-01", "open": "1", "high": "1", "low": "1", "close": "1"} for i in range(5000)]
+        with patch("scripts.update_market_archive.requests.get", return_value=_Ok(values)):
+            with self.assertRaisesRegex(ProviderDataError, "row cap"):
+                _twelve_data_rows(date(2008, 1, 1), date(2026, 12, 17), "k")
+
+    def test_impossible_candle_is_rejected(self):
+        with patch("scripts.update_market_archive.requests.get", return_value=_Ok(_candles("2026-12-16", bad=True))):
+            with self.assertRaisesRegex(ProviderDataError, "inconsistent OHLC"):
+                _twelve_data_rows(None, None, "k", outputsize=10)
+
+
+class RetryTests(unittest.TestCase):
+    class _Resp:
+        def __init__(self, code, payload=None):
+            self.status_code = code
+            self._payload = payload or {}
+
+        def json(self):
+            return self._payload
+
+    def test_fred_transient_500_is_retried_then_succeeds(self):
+        ok = self._Resp(200, {"observations": [{"date": "2026-12-16", "value": "4.1"}]})
+        with patch("scripts.update_market_archive.time.sleep") as sleep, patch(
+            "scripts.update_market_archive.requests.get",
+            side_effect=[self._Resp(500), self._Resp(500), ok],
+        ) as get:
+            rows = _fred_rows("DGS10", date(2026, 12, 16), date(2026, 12, 17), "k")
+        self.assertEqual(3, get.call_count)
+        self.assertEqual(2, sleep.call_count)
+        self.assertEqual("2026-12-16", rows[0]["date"])
+
+    def test_persistent_500_fails_after_bounded_retries(self):
+        with patch("scripts.update_market_archive.time.sleep"), patch(
+            "scripts.update_market_archive.requests.get", return_value=self._Resp(500)
+        ) as get:
+            with self.assertRaisesRegex(ProviderDataError, "HTTP 500"):
+                _fred_rows("DGS10", date(2026, 12, 16), date(2026, 12, 17), "k")
+        self.assertEqual(4, get.call_count)
+
+    def test_client_errors_are_not_retried(self):
+        with patch("scripts.update_market_archive.time.sleep") as sleep, patch(
+            "scripts.update_market_archive.requests.get", return_value=self._Resp(400)
+        ) as get:
+            with self.assertRaisesRegex(ProviderDataError, "HTTP 400"):
+                _fred_rows("DGS10", date(2026, 12, 16), date(2026, 12, 17), "k")
+        self.assertEqual(1, get.call_count)
+        sleep.assert_not_called()
 
 
 if __name__ == "__main__":
