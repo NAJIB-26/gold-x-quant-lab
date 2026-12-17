@@ -19,7 +19,7 @@ import streamlit as st
 from dotenv import load_dotenv
 from streamlit.errors import StreamlitSecretNotFoundError
 
-from audit_store import AuditStoreError, audit_store_status, market_archive_status, publish_run
+from audit_store import AuditStoreError, audit_store_status, archive_access_check, market_archive_status, publish_run
 from agents import build_agents
 from agent_trace import build_agent_trace
 from checkpoint_runner import ResumeBlocked, latest_resumable_run, run_checkpointed_crew
@@ -464,8 +464,34 @@ if "agent_trace" not in st.session_state:
         except (OSError, json.JSONDecodeError):
             pass
 
+ARCHIVE_REASON_MESSAGES = {
+    "NOT_CONFIGURED": (
+        "أسرار الأرشيف غير مضبوطة في Streamlit. أضف AUDIT_STORE_GITHUB_READ_TOKEN "
+        "(صلاحية Contents: Read على gold-x-quant-lab-audit) في App settings ← Secrets."
+    ),
+    "BAD_TOKEN": "رمز GitHub مرفوض (HTTP 401): منتهي الصلاحية أو منسوخ خطأ. أنشئ رمزاً جديداً وحدّث السر.",
+    "FORBIDDEN": "GitHub رفض الطلب (HTTP 403): صلاحية الرمز غير كافية، أو تجاوز حد الطلبات مؤقتاً.",
+    "NO_REPO_ACCESS": (
+        "الرمز لا يرى المستودع الخاص: تأكد أنه يشمل gold-x-quant-lab-audit وأن "
+        "AUDIT_STORE_GITHUB_REPO مكتوب بصيغة owner/repository."
+    ),
+    "ARCHIVE_EMPTY": (
+        "المستودع متاح لكن ملف الذهب غير موجود: تحقق من AUDIT_STORE_GITHUB_BRANCH "
+        "ومن أن تشغيل Verified Market Data Archive (bootstrap) اكتمل."
+    ),
+    "NETWORK": "تعذر الاتصال بـ GitHub من Streamlit؛ أعد المحاولة بعد قليل.",
+    "ERROR": "ردّ GitHub غير متوقع؛ راجع سجلات التطبيق.",
+}
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _archive_access() -> dict:
+    return archive_access_check()
+
+
 archive_status = market_archive_status()
-missing_data = [] if archive_status["configured"] else ["private verified market-data archive"]
+archive_access = _archive_access()
+missing_data = [] if archive_access["ok"] else ["private verified market-data archive"]
 providers = configured_provider_names()
 llm_config = llm_configuration_snapshot()
 if "control_config" not in st.session_state:
@@ -488,12 +514,16 @@ with left:
     st.subheader("Resource status")
     if missing_data:
         st.error(
-            "تعذر الوصول إلى الأرشيف التاريخي الخاص. اضبط AUDIT_STORE_GITHUB_TOKEN "
-            "مع صلاحية Contents: read للمستودع الخاص. لن يُنزّل التطبيق التاريخ كاملًا مباشرة من المزودين."
+            "تعذر الوصول إلى الأرشيف التاريخي الخاص. "
+            + ARCHIVE_REASON_MESSAGES.get(archive_access["reason"], ARCHIVE_REASON_MESSAGES["ERROR"])
+            + " لن يُنزّل التطبيق التاريخ كاملًا مباشرة من المزودين."
         )
+        st.caption(f"رمز التشخيص: {archive_access['reason']}")
     else:
         st.success(
-            "اتصال الأرشيف الخاص مُهيأ؛ ستُقرأ بيانات التشغيل منه دون استدعاء FRED أو Twelve Data."
+            "الأرشيف الخاص متاح ويُقرأ بنجاح؛ آخر مشاهدة ذهب: "
+            f"{archive_access.get('last_observation_date', 'غير معروف')}. "
+            "ستُقرأ بيانات التشغيل منه دون استدعاء FRED أو Twelve Data."
         )
 with right:
     st.subheader("LLM status")
