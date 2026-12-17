@@ -33,7 +33,7 @@ jobs:
       - name: Download latest quant-lab artifacts
         run: |
           mkdir -p artifacts/incoming
-          RUN_ID=$(gh run list --workflow quant-lab.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          RUN_ID=$(gh run list --workflow quant-lab.yml --event workflow_dispatch --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
           if [ -n "$RUN_ID" ]; then
             echo "Reading latest completed quant-lab run: $RUN_ID"
             gh run download "$RUN_ID" --dir artifacts/incoming || echo "Artifact download unavailable; monitoring will report missing inputs"
