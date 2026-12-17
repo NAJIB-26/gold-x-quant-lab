@@ -139,6 +139,40 @@ def _response_error(response: requests.Response, operation: str) -> AuditStoreEr
     )
 
 
+def archive_access_check() -> dict[str, Any]:
+    """Probe read access to the private archive and say exactly why it fails.
+
+    Never returns or logs credentials. ``reason`` is one of OK, NOT_CONFIGURED,
+    BAD_TOKEN (401), FORBIDDEN (403), NO_REPO_ACCESS (repo is 404 for this token),
+    ARCHIVE_EMPTY (repo readable, series file missing), NETWORK, ERROR.
+    """
+    if not _archive_read_configured():
+        return {"ok": False, "reason": "NOT_CONFIGURED"}
+    try:
+        repo_response = _api_request("GET", "")
+        if repo_response.status_code == 401:
+            return {"ok": False, "reason": "BAD_TOKEN"}
+        if repo_response.status_code == 403:
+            return {"ok": False, "reason": "FORBIDDEN"}
+        if repo_response.status_code == 404:
+            return {"ok": False, "reason": "NO_REPO_ACCESS"}
+        if repo_response.status_code != 200:
+            return {"ok": False, "reason": "ERROR", "http_status": repo_response.status_code}
+        raw = _get_file(f"{_market_root()}/XAU_USD.manifest.json")
+    except AuditStoreError as exc:
+        text = str(exc)
+        if "request failed:" in text and "HTTP" not in text:
+            return {"ok": False, "reason": "NETWORK"}
+        return {"ok": False, "reason": "ERROR"}
+    if raw is None:
+        return {"ok": False, "reason": "ARCHIVE_EMPTY"}
+    try:
+        manifest = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return {"ok": False, "reason": "ERROR"}
+    return {"ok": True, "reason": "OK", "last_observation_date": manifest.get("last_observation_date")}
+
+
 def _github_url(relative_path: str) -> str:
     repo = _repo(write=True)
     encoded_path = quote(relative_path.strip("/"), safe="/")
