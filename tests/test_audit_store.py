@@ -243,7 +243,7 @@ class AuditStoreTests(unittest.TestCase):
                 return self.payload
 
         responses = [
-            Response(404),
+            Response(409, {"message": "Git Repository is empty."}),
             Response(201, {"sha": "blob-csv"}),
             Response(201, {"sha": "blob-manifest"}),
             Response(201, {"sha": "tree-sha"}),

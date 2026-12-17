@@ -265,6 +265,13 @@ def _commit_files(files: Mapping[str, bytes], message: str) -> None:
         if commit_response.status_code != 200:
             raise _response_error(commit_response, "read branch commit")
         base_tree = commit_response.json()["tree"]["sha"]
+    elif ref_response.status_code == 409:
+        try:
+            empty_repository = ref_response.json().get("message") == "Git Repository is empty."
+        except (ValueError, AttributeError):
+            empty_repository = False
+        if not empty_repository:
+            raise _response_error(ref_response, "read branch ref")
     elif ref_response.status_code != 404:
         raise _response_error(ref_response, "read branch ref")
 
