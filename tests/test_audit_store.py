@@ -12,6 +12,8 @@ from audit_store import (
     append_verified_market_series,
     audit_store_status,
     _commit_files,
+    _headers,
+    _response_error,
     publish_run,
     read_verified_market_series,
 )
@@ -127,6 +129,24 @@ class AuditStoreTests(unittest.TestCase):
         self.assertEqual("UPDATED", result["status"])
         self.assertEqual("owner/market-archive", result["repository"])
         self.assertFalse(audit_store_status()["configured"])
+
+    def test_archive_specific_token_is_not_shadowed_by_legacy_read_token(self):
+        os.environ["ARCHIVE_STORE_GITHUB_TOKEN"] = "new-archive-token"
+        os.environ["AUDIT_STORE_GITHUB_READ_TOKEN"] = "stale-legacy-token"
+
+        self.assertEqual(
+            "Bearer new-archive-token",
+            _headers(archive=True)["Authorization"],
+        )
+
+    def test_http_error_does_not_echo_response_body(self):
+        class Response:
+            status_code = 404
+            text = "private diagnostic with a sensitive token"
+
+        error = _response_error(Response(), "read file")
+        self.assertIn("HTTP 404", str(error))
+        self.assertNotIn("sensitive token", str(error))
 
     def test_append_skips_existing_dates_and_preserves_old_csv_bytes(self):
         self.configure()
