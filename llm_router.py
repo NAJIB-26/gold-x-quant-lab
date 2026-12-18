@@ -25,6 +25,9 @@ MAX_PROVIDER_RETRIES = 2
 MAX_RETRY_DELAY_SECONDS = 30
 MAX_SAFE_INPUT_CHARS = 8000
 MAX_SAFE_OUTPUT_TOKENS = 2048
+# The observed Groq on-demand OTPM ceiling is 1,000 tokens. Leave headroom so
+# tool-enabled requests are not rejected before generation by fixed-capacity checks.
+MAX_GROQ_OUTPUT_TOKENS = 900
 NON_CHAT_MODEL_MARKERS = (
     "whisper", "guard", "tts", "playai", "speech", "transcribe",
     "embedding", "moderation", "safety",
@@ -509,14 +512,20 @@ class FallbackLLM(BaseLLM):
         max_rounds = max(1, int(os.getenv("LLM_MAX_TOOL_ROUNDS", str(DEFAULT_MAX_TOOL_ROUNDS))))
         for round_number in range(max_rounds):
             api_key = os.getenv(provider.key_env, "local") if provider.key_env else "local"
+            configured_output_tokens = max(
+                1,
+                int(os.getenv("LLM_MAX_OUTPUT_TOKENS", str(MAX_SAFE_OUTPUT_TOKENS))),
+            )
+            provider_output_limit = (
+                MAX_GROQ_OUTPUT_TOKENS
+                if provider.name == "groq"
+                else MAX_SAFE_OUTPUT_TOKENS
+            )
             payload: dict[str, Any] = {
                 "model": model,
                 "messages": _normalize_messages(session_messages),
                 "temperature": self.temperature,
-                "max_tokens": min(
-                    max(1, int(os.getenv("LLM_MAX_OUTPUT_TOKENS", str(MAX_SAFE_OUTPUT_TOKENS)))),
-                    MAX_SAFE_OUTPUT_TOKENS,
-                ),
+                "max_tokens": min(configured_output_tokens, provider_output_limit),
             }
             if tools:
                 payload["tools"] = tools

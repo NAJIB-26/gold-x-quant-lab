@@ -219,7 +219,7 @@ class LLMRouterTests(unittest.TestCase):
         self.assertEqual("groq", llm.last_provider)
         self.assertEqual(2, post.call_count)
         sleep.assert_called_once_with(3.96)
-        self.assertEqual(2048, post.call_args.kwargs["json"]["max_tokens"])
+        self.assertEqual(900, post.call_args.kwargs["json"]["max_tokens"])
 
     def test_groq_fixed_otpm_capacity_error_skips_same_request_retries(self):
         os.environ["LLM_PROVIDER_ORDER"] = "groq"
@@ -256,6 +256,8 @@ class LLMRouterTests(unittest.TestCase):
         self.assertEqual(2, post.call_count)
         self.assertEqual("qwen/qwen3.8-27b", post.call_args_list[0].kwargs["json"]["model"])
         self.assertEqual("test/fallback-model", post.call_args_list[1].kwargs["json"]["model"])
+        self.assertEqual(900, post.call_args_list[0].kwargs["json"]["max_tokens"])
+        self.assertEqual(2048, post.call_args_list[1].kwargs["json"]["max_tokens"])
         self.assertEqual("openrouter", llm.last_provider)
 
     def test_message_normalization_enforces_total_char_limit(self):
