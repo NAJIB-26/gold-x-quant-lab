@@ -5,7 +5,10 @@ from unittest.mock import patch
 
 from audit_store import AuditStoreError, archive_access_check
 
-KEYS = ("AUDIT_STORE_GITHUB_TOKEN", "AUDIT_STORE_GITHUB_READ_TOKEN", "AUDIT_STORE_GITHUB_REPO")
+KEYS = (
+    "AUDIT_STORE_GITHUB_TOKEN", "AUDIT_STORE_GITHUB_READ_TOKEN", "AUDIT_STORE_GITHUB_REPO",
+    "ARCHIVE_STORE_GITHUB_TOKEN", "ARCHIVE_STORE_GITHUB_READ_TOKEN", "ARCHIVE_STORE_GITHUB_REPO",
+)
 
 
 class _Resp:
@@ -55,6 +58,20 @@ class ArchiveAccessCheckTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual("2026-12-16", result["last_observation_date"])
         self.assertNotIn("secret-token-value", json.dumps(result))
+
+    def test_custom_series_check_uses_archive_only_configuration(self):
+        os.environ.pop("AUDIT_STORE_GITHUB_READ_TOKEN", None)
+        os.environ.pop("AUDIT_STORE_GITHUB_REPO", None)
+        os.environ["ARCHIVE_STORE_GITHUB_READ_TOKEN"] = "archive-read-token"
+        os.environ["ARCHIVE_STORE_GITHUB_REPO"] = "owner/market-data"
+        manifest = json.dumps({"last_observation_date": "2026-12-16"}).encode()
+        with patch("audit_store._api_request", return_value=_Resp(200)), patch(
+            "audit_store._get_file", return_value=manifest
+        ) as get_file:
+            result = archive_access_check("DGS2")
+        self.assertTrue(result["ok"])
+        self.assertEqual("DGS2", result["series_id"])
+        self.assertEqual("verified-market-data/DGS2.manifest.json", get_file.call_args.args[0])
 
     def test_network_failure(self):
         self._configure()

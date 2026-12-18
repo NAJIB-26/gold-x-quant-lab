@@ -466,17 +466,18 @@ if "agent_trace" not in st.session_state:
 
 ARCHIVE_REASON_MESSAGES = {
     "NOT_CONFIGURED": (
-        "أسرار الأرشيف غير مضبوطة في Streamlit. أضف AUDIT_STORE_GITHUB_READ_TOKEN "
-        "(صلاحية Contents: Read على gold-x-quant-lab-audit) في App settings ← Secrets."
+        "أسرار الأرشيف غير مضبوطة في Streamlit. أضف ARCHIVE_STORE_GITHUB_READ_TOKEN "
+        "(صلاحية Contents: Read) وARCHIVE_STORE_GITHUB_REPO في App settings ← Secrets. "
+        "يمكن استخدام AUDIT_STORE_GITHUB_READ_TOKEN وAUDIT_STORE_GITHUB_REPO كإعدادات مشتركة قديمة."
     ),
     "BAD_TOKEN": "رمز GitHub مرفوض (HTTP 401): منتهي الصلاحية أو منسوخ خطأ. أنشئ رمزاً جديداً وحدّث السر.",
     "FORBIDDEN": "GitHub رفض الطلب (HTTP 403): صلاحية الرمز غير كافية، أو تجاوز حد الطلبات مؤقتاً.",
     "NO_REPO_ACCESS": (
-        "الرمز لا يرى المستودع الخاص: تأكد أنه يشمل gold-x-quant-lab-audit وأن "
-        "AUDIT_STORE_GITHUB_REPO مكتوب بصيغة owner/repository."
+        "الرمز لا يرى مستودع الأرشيف الخاص: تأكد أن صلاحياته تشمل المستودع المحدد في "
+        "ARCHIVE_STORE_GITHUB_REPO (أو AUDIT_STORE_GITHUB_REPO) بصيغة owner/repository."
     ),
     "ARCHIVE_EMPTY": (
-        "المستودع متاح لكن ملف الذهب غير موجود: تحقق من AUDIT_STORE_GITHUB_BRANCH "
+        "المستودع متاح لكن ملف الذهب غير موجود: تحقق من ARCHIVE_STORE_GITHUB_BRANCH "
         "ومن أن تشغيل Verified Market Data Archive (bootstrap) اكتمل."
     ),
     "NETWORK": "تعذر الاتصال بـ GitHub من Streamlit؛ أعد المحاولة بعد قليل.",

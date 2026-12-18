@@ -26,6 +26,11 @@ class AuditStoreTests(unittest.TestCase):
             "AUDIT_STORE_GITHUB_BRANCH",
             "AUDIT_STORE_GITHUB_ROOT",
             "AUDIT_STORE_MARKET_DATA_ROOT",
+            "ARCHIVE_STORE_GITHUB_TOKEN",
+            "ARCHIVE_STORE_GITHUB_READ_TOKEN",
+            "ARCHIVE_STORE_GITHUB_REPO",
+            "ARCHIVE_STORE_GITHUB_BRANCH",
+            "ARCHIVE_STORE_MARKET_DATA_ROOT",
         )
         self.original = {key: os.environ.get(key) for key in self.keys}
         for key in self.keys:
@@ -109,6 +114,20 @@ class AuditStoreTests(unittest.TestCase):
         self.assertEqual("2025-01-03", manifest["last_observation_date"])
         self.assertEqual("FRED:DFII10", manifest["source"])
 
+    def test_archive_can_use_independent_repository_and_write_token(self):
+        os.environ["ARCHIVE_STORE_GITHUB_TOKEN"] = "archive-write-token"
+        os.environ["ARCHIVE_STORE_GITHUB_REPO"] = "owner/market-archive"
+        os.environ["ARCHIVE_STORE_GITHUB_BRANCH"] = "archive"
+
+        result = append_verified_market_series(
+            "DGS2", [{"date": "2025-01-02", "value": "4.1"}],
+            source="FRED:DGS2", date_column="date",
+        )
+
+        self.assertEqual("UPDATED", result["status"])
+        self.assertEqual("owner/market-archive", result["repository"])
+        self.assertFalse(audit_store_status()["configured"])
+
     def test_append_skips_existing_dates_and_preserves_old_csv_bytes(self):
         self.configure()
         first = append_verified_market_series(
@@ -139,6 +158,30 @@ class AuditStoreTests(unittest.TestCase):
         )
         _, manifest = read_verified_market_series("DGS10")
         self.assertEqual(3, manifest["row_count"])
+
+    def test_append_repairs_missing_final_csv_newline(self):
+        self.configure()
+        first = append_verified_market_series(
+            "DGS10", [{"date": "2025-01-02", "value": "4.25"}],
+            source="FRED:DGS10", date_column="date",
+        )
+        csv_path = first["archive_path"]
+        manifest_path = first["manifest_path"]
+        truncated_csv = self.remote_files[csv_path].rstrip(b"\n")
+        manifest = json.loads(self.remote_files[manifest_path].decode("utf-8"))
+        manifest["sha256"] = hashlib.sha256(truncated_csv).hexdigest()
+        self.remote_files[csv_path] = truncated_csv
+        self.remote_files[manifest_path] = (json.dumps(manifest) + "\n").encode("utf-8")
+
+        append_verified_market_series(
+            "DGS10", [{"date": "2025-01-03", "value": "4.20"}],
+            source="FRED:DGS10", date_column="date",
+        )
+
+        self.assertEqual(
+            b"date,value\n2025-01-02,4.25\n2025-01-03,4.20\n",
+            self.remote_files[csv_path],
+        )
 
     def test_overlap_only_is_idempotent_and_does_not_create_commit(self):
         self.configure()

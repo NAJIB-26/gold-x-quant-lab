@@ -39,79 +39,115 @@ class MarketArchiveConflict(AuditStoreError):
     """The target branch changed while a market archive was being updated."""
 
 
+def _env_first(*names: str) -> str:
+    for name in names:
+        value = os.getenv(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _repo_env(*, archive: bool = False) -> str:
+    names = ("ARCHIVE_STORE_GITHUB_REPO", "AUDIT_STORE_GITHUB_REPO") if archive else (
+        "AUDIT_STORE_GITHUB_REPO",
+    )
+    return _env_first(*names)
+
+
+def _branch_env(*, archive: bool = False) -> str:
+    names = ("ARCHIVE_STORE_GITHUB_BRANCH", "AUDIT_STORE_GITHUB_BRANCH") if archive else (
+        "AUDIT_STORE_GITHUB_BRANCH",
+    )
+    return _env_first(*names) or DEFAULT_AUDIT_BRANCH
+
+
+def _read_token_env(*, archive: bool = False) -> str:
+    names = (
+        "ARCHIVE_STORE_GITHUB_READ_TOKEN", "AUDIT_STORE_GITHUB_READ_TOKEN",
+        "ARCHIVE_STORE_GITHUB_TOKEN", "AUDIT_STORE_GITHUB_TOKEN",
+    ) if archive else ("AUDIT_STORE_GITHUB_READ_TOKEN", "AUDIT_STORE_GITHUB_TOKEN")
+    return _env_first(*names)
+
+
+def _write_token_env(*, archive: bool = False) -> str:
+    names = ("ARCHIVE_STORE_GITHUB_TOKEN", "AUDIT_STORE_GITHUB_TOKEN") if archive else (
+        "AUDIT_STORE_GITHUB_TOKEN",
+    )
+    return _env_first(*names)
+
+
 def _configured() -> bool:
     """Whether the run-artifact/writer credential is configured."""
-    return bool(
-        os.getenv("AUDIT_STORE_GITHUB_TOKEN", "").strip()
-        and os.getenv("AUDIT_STORE_GITHUB_REPO", "").strip()
-    )
+    return bool(_write_token_env() and _repo_env())
+
+
+def _archive_write_configured() -> bool:
+    return bool(_write_token_env(archive=True) and _repo_env(archive=True))
 
 
 def _archive_read_configured() -> bool:
-    return bool(
-        (os.getenv("AUDIT_STORE_GITHUB_READ_TOKEN", "").strip()
-         or os.getenv("AUDIT_STORE_GITHUB_TOKEN", "").strip())
-        and os.getenv("AUDIT_STORE_GITHUB_REPO", "").strip()
-    )
+    return bool(_read_token_env(archive=True) and _repo_env(archive=True))
 
 
 def audit_store_status() -> dict[str, Any]:
     """Return non-secret configuration diagnostics for the dashboard."""
+    repo = _repo_env()
     return {
         "backend": "github_contents" if _configured() else "local_only",
         "configured": _configured(),
-        "repository_configured": bool(os.getenv("AUDIT_STORE_GITHUB_REPO", "").strip()),
-        "token_configured": bool(os.getenv("AUDIT_STORE_GITHUB_TOKEN", "").strip()),
-        "branch": os.getenv("AUDIT_STORE_GITHUB_BRANCH", DEFAULT_AUDIT_BRANCH),
-        "root": os.getenv("AUDIT_STORE_GITHUB_ROOT", DEFAULT_AUDIT_ROOT),
-        "market_data_root": os.getenv("AUDIT_STORE_MARKET_DATA_ROOT", DEFAULT_MARKET_DATA_ROOT),
+        "repository": repo or None,
+        "repository_configured": bool(repo),
+        "token_configured": bool(_write_token_env()),
+        "branch": _branch_env(),
+        "root": _env_first("AUDIT_STORE_GITHUB_ROOT") or DEFAULT_AUDIT_ROOT,
+        "market_data_root": _market_root(),
         "secret_values_exposed": False,
     }
 
 
 def market_archive_status() -> dict[str, Any]:
     """Expose archive configuration without reading or revealing credentials."""
+    repo = _repo_env(archive=True)
     return {
         "backend": "github_git_data" if _archive_read_configured() else "unconfigured",
         "configured": _archive_read_configured(),
-        "repository_configured": bool(os.getenv("AUDIT_STORE_GITHUB_REPO", "").strip()),
-        "token_configured": bool(
-            os.getenv("AUDIT_STORE_GITHUB_READ_TOKEN", "").strip()
-            or os.getenv("AUDIT_STORE_GITHUB_TOKEN", "").strip()
-        ),
-        "write_token_configured": bool(os.getenv("AUDIT_STORE_GITHUB_TOKEN", "").strip()),
-        "branch": os.getenv("AUDIT_STORE_GITHUB_BRANCH", DEFAULT_AUDIT_BRANCH),
-        "root": os.getenv("AUDIT_STORE_MARKET_DATA_ROOT", DEFAULT_MARKET_DATA_ROOT),
+        "write_configured": _archive_write_configured(),
+        "repository": repo or None,
+        "repository_configured": bool(repo),
+        "token_configured": bool(_read_token_env(archive=True)),
+        "write_token_configured": bool(_write_token_env(archive=True)),
+        "branch": _branch_env(archive=True),
+        "root": _market_root(),
         "secret_values_exposed": False,
     }
 
 
-def _repo(*, write: bool = False) -> str:
-    token_configured = bool(os.getenv("AUDIT_STORE_GITHUB_TOKEN", "").strip()) if write else bool(
-        os.getenv("AUDIT_STORE_GITHUB_READ_TOKEN", "").strip()
-        or os.getenv("AUDIT_STORE_GITHUB_TOKEN", "").strip()
-    )
-    if not token_configured or not os.getenv("AUDIT_STORE_GITHUB_REPO", "").strip():
+def _repo(*, write: bool = False, archive: bool = False) -> str:
+    token = _write_token_env(archive=archive) if write else _read_token_env(archive=archive)
+    repo = _repo_env(archive=archive)
+    if not token or not repo:
         action = "write" if write else "read"
-        raise AuditStoreError(f"Private GitHub archive {action} access is not configured")
-    repo = os.environ["AUDIT_STORE_GITHUB_REPO"].strip()
+        scope = "archive" if archive else "audit"
+        raise AuditStoreError(f"Private GitHub {scope} {action} access is not configured")
     if repo.count("/") != 1 or any(not part for part in repo.split("/")):
-        raise AuditStoreError("AUDIT_STORE_GITHUB_REPO must have the form owner/repository")
+        env_name = "ARCHIVE_STORE_GITHUB_REPO" if archive else "AUDIT_STORE_GITHUB_REPO"
+        raise AuditStoreError(f"{env_name} must have the form owner/repository")
     return repo
 
 
-def _api_root() -> str:
-    return os.getenv("AUDIT_STORE_GITHUB_API", DEFAULT_GITHUB_API).rstrip("/")
-
-
-def _headers(*, write: bool = False) -> dict[str, str]:
-    token = os.getenv("AUDIT_STORE_GITHUB_TOKEN", "").strip() if write else (
-        os.getenv("AUDIT_STORE_GITHUB_READ_TOKEN", "").strip()
-        or os.getenv("AUDIT_STORE_GITHUB_TOKEN", "").strip()
+def _api_root(*, archive: bool = False) -> str:
+    names = ("ARCHIVE_STORE_GITHUB_API", "AUDIT_STORE_GITHUB_API") if archive else (
+        "AUDIT_STORE_GITHUB_API",
     )
+    return (_env_first(*names) or DEFAULT_GITHUB_API).rstrip("/")
+
+
+def _headers(*, write: bool = False, archive: bool = False) -> dict[str, str]:
+    token = _write_token_env(archive=archive) if write else _read_token_env(archive=archive)
     if not token:
         action = "write" if write else "read"
-        raise AuditStoreError(f"Private GitHub archive {action} token is not configured")
+        scope = "archive" if archive else "audit"
+        raise AuditStoreError(f"Private GitHub {scope} {action} token is not configured")
     return {
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
@@ -121,12 +157,12 @@ def _headers(*, write: bool = False) -> dict[str, str]:
 
 
 def _api_request(method: str, path: str, *, payload: dict[str, Any] | None = None,
-                 params: dict[str, str] | None = None) -> requests.Response:
+                 params: dict[str, str] | None = None, archive: bool = True) -> requests.Response:
     write = method.upper() != "GET"
-    url = f"{_api_root()}/repos/{_repo(write=write)}/{path.lstrip('/')}"
+    url = f"{_api_root(archive=archive)}/repos/{_repo(write=write, archive=archive)}/{path.lstrip('/')}"
     try:
         return requests.request(
-            method, url, headers=_headers(write=write), json=payload, params=params, timeout=30
+            method, url, headers=_headers(write=write, archive=archive), json=payload, params=params, timeout=30
         )
     except requests.RequestException as exc:
         raise AuditStoreError(f"GitHub archive request failed: {exc.__class__.__name__}") from exc
@@ -139,17 +175,18 @@ def _response_error(response: requests.Response, operation: str) -> AuditStoreEr
     )
 
 
-def archive_access_check() -> dict[str, Any]:
+def archive_access_check(series_id: str = "XAU_USD") -> dict[str, Any]:
     """Probe read access to the private archive and say exactly why it fails.
 
     Never returns or logs credentials. ``reason`` is one of OK, NOT_CONFIGURED,
     BAD_TOKEN (401), FORBIDDEN (403), NO_REPO_ACCESS (repo is 404 for this token),
     ARCHIVE_EMPTY (repo readable, series file missing), NETWORK, ERROR.
     """
+    safe_series = _series_id(series_id)
     if not _archive_read_configured():
         return {"ok": False, "reason": "NOT_CONFIGURED"}
     try:
-        repo_response = _api_request("GET", "")
+        repo_response = _api_request("GET", "", archive=True)
         if repo_response.status_code == 401:
             return {"ok": False, "reason": "BAD_TOKEN"}
         if repo_response.status_code == 403:
@@ -158,36 +195,41 @@ def archive_access_check() -> dict[str, Any]:
             return {"ok": False, "reason": "NO_REPO_ACCESS"}
         if repo_response.status_code != 200:
             return {"ok": False, "reason": "ERROR", "http_status": repo_response.status_code}
-        raw = _get_file(f"{_market_root()}/XAU_USD.manifest.json")
+        raw = _get_file(f"{_market_root()}/{safe_series}.manifest.json", archive=True)
     except AuditStoreError as exc:
         text = str(exc)
         if "request failed:" in text and "HTTP" not in text:
             return {"ok": False, "reason": "NETWORK"}
         return {"ok": False, "reason": "ERROR"}
     if raw is None:
-        return {"ok": False, "reason": "ARCHIVE_EMPTY"}
+        return {"ok": False, "reason": "ARCHIVE_EMPTY", "series_id": safe_series}
     try:
         manifest = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return {"ok": False, "reason": "ERROR"}
-    return {"ok": True, "reason": "OK", "last_observation_date": manifest.get("last_observation_date")}
+    return {
+        "ok": True,
+        "reason": "OK",
+        "series_id": safe_series,
+        "last_observation_date": manifest.get("last_observation_date"),
+    }
 
 
-def _github_url(relative_path: str) -> str:
-    repo = _repo(write=True)
+def _github_url(relative_path: str, *, archive: bool = False) -> str:
+    repo = _repo(write=True, archive=archive)
     encoded_path = quote(relative_path.strip("/"), safe="/")
-    return f"{_api_root()}/repos/{repo}/contents/{encoded_path}"
+    return f"{_api_root(archive=archive)}/repos/{repo}/contents/{encoded_path}"
 
 
-def _put_file(relative_path: str, content: bytes, message: str) -> dict[str, Any]:
+def _put_file(relative_path: str, content: bytes, message: str, *, archive: bool = False) -> dict[str, Any]:
     """Legacy Contents API writer used by Streamlit run-artifact publishing."""
     payload = {
         "message": message,
         "content": base64.b64encode(content).decode("ascii"),
-        "branch": os.getenv("AUDIT_STORE_GITHUB_BRANCH", DEFAULT_AUDIT_BRANCH),
+        "branch": _branch_env(archive=archive),
     }
-    url = _github_url(relative_path)
-    headers = _headers(write=True)
+    url = _github_url(relative_path, archive=archive)
+    headers = _headers(write=True, archive=archive)
     try:
         response = requests.put(url, headers=headers, json=payload, timeout=30)
         if response.status_code in {409, 422}:
@@ -248,9 +290,10 @@ def publish_run(run_root: str | os.PathLike[str], run_id: str) -> dict[str, Any]
 
 
 def _market_root() -> str:
-    root = os.getenv("AUDIT_STORE_MARKET_DATA_ROOT", DEFAULT_MARKET_DATA_ROOT).strip("/")
+    root = _env_first("ARCHIVE_STORE_MARKET_DATA_ROOT", "AUDIT_STORE_MARKET_DATA_ROOT") or DEFAULT_MARKET_DATA_ROOT
+    root = root.strip("/")
     if not root or any(part in {".", ".."} for part in root.split("/")):
-        raise AuditStoreError("Invalid AUDIT_STORE_MARKET_DATA_ROOT")
+        raise AuditStoreError("Invalid ARCHIVE_STORE_MARKET_DATA_ROOT/AUDIT_STORE_MARKET_DATA_ROOT")
     return root
 
 
@@ -266,11 +309,11 @@ def _series_paths(series_id: str) -> tuple[str, str]:
     return f"{base}.csv", f"{base}.manifest.json"
 
 
-def _get_file(relative_path: str) -> bytes | None:
-    branch = os.getenv("AUDIT_STORE_GITHUB_BRANCH", DEFAULT_AUDIT_BRANCH)
+def _get_file(relative_path: str, *, archive: bool = True) -> bytes | None:
+    branch = _branch_env(archive=archive)
     encoded_path = quote(relative_path.strip("/"), safe="/")
     response = _api_request(
-        "GET", f"contents/{encoded_path}", params={"ref": branch}
+        "GET", f"contents/{encoded_path}", params={"ref": branch}, archive=archive
     )
     if response.status_code == 404:
         return None
@@ -287,7 +330,7 @@ def _get_file(relative_path: str) -> bytes | None:
 
 def _commit_files(files: Mapping[str, bytes], message: str) -> None:
     """Commit multiple archive files in one ref update (atomic from readers' view)."""
-    branch = os.getenv("AUDIT_STORE_GITHUB_BRANCH", DEFAULT_AUDIT_BRANCH)
+    branch = _branch_env(archive=True)
     branch_path = quote(branch, safe="/")
     get_ref_path = f"git/ref/heads/{branch_path}"
     update_ref_path = f"git/refs/heads/{branch_path}"
@@ -461,7 +504,7 @@ def append_verified_market_series(
         raise ValueError("source must be non-empty")
     if not date_column or date_column.strip() != date_column:
         raise ValueError("date_column must be a non-empty column name without surrounding spaces")
-    if not _configured():
+    if not _archive_write_configured():
         raise AuditStoreError("Private GitHub market archive is not configured")
 
     fetched_at_utc = fetched_at or datetime.now(timezone.utc).isoformat()
@@ -550,7 +593,8 @@ def append_verified_market_series(
             writer = csv.DictWriter(append_buffer, fieldnames=list(expected_columns), lineterminator="\n", extrasaction="raise")
             writer.writerows(combined)
             suffix = append_buffer.getvalue().encode("utf-8")
-            new_csv = current_csv + suffix
+            separator = b"" if current_csv.endswith((b"\n", b"\r")) else b"\n"
+            new_csv = current_csv + separator + suffix
             new_row_count = old_rows + len(combined)
         last_date = combined[-1][date_column]
         manifest = {

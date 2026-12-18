@@ -94,13 +94,15 @@ python scripts/streamlit_health_monitor.py \
 
 أضف مفاتيح مزود النموذج في **Settings → Secrets and variables → Actions**؛ مفاتيح `FRED_API_KEY` و`TWELVE_DATA_API_KEY` تُستخدم فقط بواسطة workflow تحديث الأرشيف. أضف `AUDIT_STORE_GITHUB_TOKEN` كـ fine-grained token بصلاحية **Contents: Read and write** على مستودع `NAJIB-26/gold-x-quant-lab-audit` لاستخدامه من updater. أضف `AUDIT_STORE_GITHUB_READ_TOKEN` بصلاحية **Contents: Read** لتشغيل Quant؛ إن لم تضفه سيستخدم workflow رمز الكتابة كاحتياطي. يمكن تحديد `AUDIT_STORE_GITHUB_REPO` و`AUDIT_STORE_GITHUB_BRANCH` اختياريًا؛ القيمة الافتراضية للمستودع والفرع هي `NAJIB-26/gold-x-quant-lab-audit` و`main`.
 
+يمكن فصل أرشيف السوق عن مستودع سجلات التشغيل باستخدام أسرار `ARCHIVE_STORE_GITHUB_TOKEN`, `ARCHIVE_STORE_GITHUB_READ_TOKEN`, `ARCHIVE_STORE_GITHUB_REPO`, و`ARCHIVE_STORE_GITHUB_BRANCH`؛ يلزم رمز الكتابة للـupdater ورمز قراءة لـQuant. إذا لم تُضبط مفاتيح `ARCHIVE_STORE_*`، يستخدم التطبيق مفاتيح `AUDIT_STORE_*` الحالية كخيار توافق.
+
 شغّل **Verified Market Data Archive → Run workflow → mode=bootstrap** مرة واحدة لتهيئة البيانات من 2008، ثم يحدّث الجدول `verified-market-data/` بعد إغلاق الجلسات في أيام العمل. تحديث الأرشيف منفصل عن تشغيل الوكلاء ولا يستدعي LLM. بعد التهيئة، أدوات Data Engineer تقرأ CSV وmanifest الخاصين ولا تستدعي FRED/Twelve Data. عند غياب الأرشيف أو فشل صلاحية الوصول، يتوقف التشغيل بدل الرجوع تلقائيًا إلى جلب التاريخ كاملًا.
 
 تظل إعدادات LLM مستقلة: المفتاح المطلوب هو `OPENROUTER_API_KEY` (أو مزود آخر مهيأ). الإعداد الافتراضي هو `LLM_PROVIDER_ORDER=openrouter` و`MODEL_OPENROUTER=auto`: يكتشف الـRouter النماذج المجانية الحالية من OpenRouter ويدوّر عددًا محدودًا منها عند `429` أو فشل قابل لإعادة المحاولة. قبل CrewAI ينفذ workflow اختبارًا متعدد الجولات للأداة، وإذا فشل يسجل `RESOURCE_REQUEST` ولا يبدأ الوكلاء.
 
 ### Streamlit Cloud secrets
 
-يقرأ التطبيق القيم من `st.secrets` قبل فحص الجاهزية. أضف `AUDIT_STORE_GITHUB_READ_TOKEN` بصلاحية Contents: Read للوصول إلى الأرشيف الخاص. إذا أردت أيضًا حفظ سجلات Streamlit الدائمة، أضف `AUDIT_STORE_GITHUB_TOKEN` بصلاحية Contents: Read and write. لا يحتاج تشغيل الوكلاء إلى `FRED_API_KEY` أو `TWELVE_DATA_API_KEY` بعد تهيئة الأرشيف. يلزم أيضًا مفتاح مزود LLM مع قيمة `MODEL_*` المقابلة. استخدم `GROQ_API_KEY` لمفتاح Groq، وليس `GROK_API_KEY`.
+يقرأ التطبيق القيم من `st.secrets` قبل فحص الجاهزية. يوصى بإضافة `ARCHIVE_STORE_GITHUB_READ_TOKEN` بصلاحية Contents: Read و`ARCHIVE_STORE_GITHUB_REPO` للأرشيف. إذا أردت أيضًا حفظ سجلات Streamlit الدائمة، استخدم `AUDIT_STORE_GITHUB_TOKEN` بصلاحية Contents: Read and write و`AUDIT_STORE_GITHUB_REPO` لمستودع السجلات. يمكن أن يشيرا إلى مستودعين مختلفين؛ وتظل مفاتيح `AUDIT_STORE_GITHUB_READ_TOKEN` و`AUDIT_STORE_GITHUB_REPO` صالحة كخيار توافق للأرشيف. لا يحتاج تشغيل الوكلاء إلى `FRED_API_KEY` أو `TWELVE_DATA_API_KEY` بعد تهيئة الأرشيف. يلزم أيضًا مفتاح مزود LLM مع قيمة `MODEL_*` المقابلة. استخدم `GROQ_API_KEY` لمفتاح Groq، وليس `GROK_API_KEY`.
 
 ## Free Claude Code (FCC)
 

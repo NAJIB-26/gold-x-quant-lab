@@ -250,12 +250,14 @@ def update(mode: str, end_date: date | None = None) -> dict[str, Any]:
     """Refresh all configured series; requires five provider calls per full pass."""
     if mode not in {"bootstrap", "update"}:
         raise ValueError("mode must be bootstrap or update")
-    _require_env(
-        "FRED_API_KEY",
-        "TWELVE_DATA_API_KEY",
-        "AUDIT_STORE_GITHUB_TOKEN",
-        "AUDIT_STORE_GITHUB_REPO",
-    )
+    _require_env("FRED_API_KEY", "TWELVE_DATA_API_KEY")
+    missing_archive = []
+    if not (os.getenv("ARCHIVE_STORE_GITHUB_TOKEN", "").strip() or os.getenv("AUDIT_STORE_GITHUB_TOKEN", "").strip()):
+        missing_archive.append("ARCHIVE_STORE_GITHUB_TOKEN (or AUDIT_STORE_GITHUB_TOKEN)")
+    if not (os.getenv("ARCHIVE_STORE_GITHUB_REPO", "").strip() or os.getenv("AUDIT_STORE_GITHUB_REPO", "").strip()):
+        missing_archive.append("ARCHIVE_STORE_GITHUB_REPO (or AUDIT_STORE_GITHUB_REPO)")
+    if missing_archive:
+        raise RuntimeError("Missing required configuration: " + ", ".join(missing_archive))
     end = end_date or datetime.now(timezone.utc).date()
     if end < BOOTSTRAP_START:
         raise ValueError("end date precedes the configured archive start")

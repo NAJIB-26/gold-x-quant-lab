@@ -48,6 +48,10 @@ jobs:
       AUDIT_STORE_GITHUB_REPO: ${{ secrets.AUDIT_STORE_GITHUB_REPO || 'NAJIB-26/gold-x-quant-lab-audit' }}
       AUDIT_STORE_GITHUB_BRANCH: ${{ secrets.AUDIT_STORE_GITHUB_BRANCH || 'main' }}
       AUDIT_STORE_MARKET_DATA_ROOT: verified-market-data
+      ARCHIVE_STORE_GITHUB_READ_TOKEN: ${{ secrets.ARCHIVE_STORE_GITHUB_READ_TOKEN || secrets.AUDIT_STORE_GITHUB_READ_TOKEN || secrets.AUDIT_STORE_GITHUB_TOKEN }}
+      ARCHIVE_STORE_GITHUB_REPO: ${{ secrets.ARCHIVE_STORE_GITHUB_REPO || secrets.AUDIT_STORE_GITHUB_REPO || 'NAJIB-26/gold-x-quant-lab-audit' }}
+      ARCHIVE_STORE_GITHUB_BRANCH: ${{ secrets.ARCHIVE_STORE_GITHUB_BRANCH || secrets.AUDIT_STORE_GITHUB_BRANCH || 'main' }}
+      ARCHIVE_STORE_MARKET_DATA_ROOT: verified-market-data
       MARKET_DATA_ARCHIVE_MODE: verified_archive
       GITHUB_TOKEN: ${{ github.token }}
 
