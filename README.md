@@ -96,13 +96,15 @@ python scripts/streamlit_health_monitor.py \
 
 يمكن فصل أرشيف السوق عن مستودع سجلات التشغيل باستخدام أسرار `ARCHIVE_STORE_GITHUB_TOKEN`, `ARCHIVE_STORE_GITHUB_READ_TOKEN`, `ARCHIVE_STORE_GITHUB_REPO`, و`ARCHIVE_STORE_GITHUB_BRANCH`؛ يلزم رمز الكتابة للـupdater ورمز قراءة لـQuant. إذا لم تُضبط مفاتيح `ARCHIVE_STORE_*`، يستخدم التطبيق مفاتيح `AUDIT_STORE_*` الحالية كخيار توافق.
 
-شغّل **Verified Market Data Archive → Run workflow → mode=bootstrap** مرة واحدة لتهيئة البيانات من 2008، ثم يحدّث الجدول `verified-market-data/` بعد إغلاق الجلسات في أيام العمل. تحديث الأرشيف منفصل عن تشغيل الوكلاء ولا يستدعي LLM. بعد التهيئة، أدوات Data Engineer تقرأ CSV وmanifest الخاصين ولا تستدعي FRED/Twelve Data. عند غياب الأرشيف أو فشل صلاحية الوصول، يتوقف التشغيل بدل الرجوع تلقائيًا إلى جلب التاريخ كاملًا.
+شغّل **Verified Market Data Archive → Run workflow → mode=bootstrap** مرة واحدة لتهيئة البيانات من 2008، ثم يحدّث الجدول `verified-market-data/` بعد إغلاق الجلسات في أيام العمل. تحديث الأرشيف منفصل عن تشغيل الوكلاء ولا يستدعي LLM. يبدأ Data Engineer بقراءة CSV وmanifest من الأرشيف، ثم يعيد استخدام أي ملف يدوي صالح، ولا يستدعي FRED/Twelve Data الحي إلا للسلاسل غير المغطاة عند توفر المفتاح. إذا تعذر الحصول على بيانات مطلوبة من المصادر المتاحة، يحجب DATA_GATE ويوقف الوكلاء اللاحقين حتى يرفع المشغل البيانات.
 
 تظل إعدادات LLM مستقلة: المفتاح المطلوب هو `OPENROUTER_API_KEY` (أو مزود آخر مهيأ). الإعداد الافتراضي هو `LLM_PROVIDER_ORDER=openrouter` و`MODEL_OPENROUTER=auto`: يكتشف الـRouter النماذج المجانية الحالية من OpenRouter ويدوّر عددًا محدودًا منها عند `429` أو فشل قابل لإعادة المحاولة. قبل CrewAI ينفذ workflow اختبارًا متعدد الجولات للأداة، وإذا فشل يسجل `RESOURCE_REQUEST` ولا يبدأ الوكلاء.
 
 ### Streamlit Cloud secrets
 
 يقرأ التطبيق القيم من `st.secrets` قبل فحص الجاهزية. يوصى بإضافة `ARCHIVE_STORE_GITHUB_READ_TOKEN` بصلاحية Contents: Read و`ARCHIVE_STORE_GITHUB_REPO` للأرشيف. إذا أردت أيضًا حفظ سجلات Streamlit الدائمة، استخدم `AUDIT_STORE_GITHUB_TOKEN` بصلاحية Contents: Read and write و`AUDIT_STORE_GITHUB_REPO` لمستودع السجلات. يمكن أن يشيرا إلى مستودعين مختلفين؛ وتظل مفاتيح `AUDIT_STORE_GITHUB_READ_TOKEN` و`AUDIT_STORE_GITHUB_REPO` صالحة كخيار توافق للأرشيف. لا يحتاج تشغيل الوكلاء إلى `FRED_API_KEY` أو `TWELVE_DATA_API_KEY` بعد تهيئة الأرشيف. يلزم أيضًا مفتاح مزود LLM مع قيمة `MODEL_*` المقابلة. استخدم `GROQ_API_KEY` لمفتاح Groq، وليس `GROK_API_KEY`.
+
+إذا تعذر الأرشيف أو نقصت سلسلة مطلوبة، يمكن إضافة `FRED_API_KEY` و/أو `TWELVE_DATA_API_KEY` إلى Streamlit Secrets؛ لن يُستخدم المفتاح إلا بعد فشل الأرشيف وعدم وجود ملف يدوي يغطي السلسلة. أو افتح **إدخال / رفع بيانات يدويًا** في التطبيق، وارفع CSV أو الصق محتواه حسب رموز البيانات والأعمدة المطلوبة الظاهرة في النافذة. يفحص التطبيق التواريخ والأعمدة والقيم ويثبت SHA-256 للملف. تصنف هذه المدخلات `USER_PROVIDED` وتُعامل كأساس المستخدم للتحليل، لكنها لا تُعرض على أنها متحققة من المصدر استقلاليًا. عند حجب DATA_GATE، يدخل المشغل البيانات المطلوبة ويبدأ تشغيلًا جديدًا؛ لا تتابع الوكلاء بمدخلات قديمة. تفاصيل المخطط موجودة في [`docs/manual-market-data-intake.md`](docs/manual-market-data-intake.md).
 
 ## Free Claude Code (FCC)
 

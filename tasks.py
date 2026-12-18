@@ -36,6 +36,13 @@ missing resources in the parent gate object. NO_ACTION without a complete price
 anchor and range is a decision note, not a paper-tradable signal.
 """
 
+NON_GATE_JSON_RULES = """
+Return exactly one JSON object, with no Markdown or text outside it. Use exactly the listed
+keys, include every required field, and use the JSON types shown. Do not add unknown keys.
+The orchestrator validates the object against a strict Pydantic schema before the next
+agent starts. A validation failure blocks the workflow; never claim a pass without evidence.
+"""
+
 
 def build_tasks(a: dict, memory_context: list[dict] | None = None):
     memory_context = memory_context or []
@@ -48,45 +55,77 @@ def build_tasks(a: dict, memory_context: list[dict] | None = None):
     start_date = "2008-01-01"
     end_date = date.today().isoformat()
     t_econ = Task(
-        description=f"""Propose 3-5 falsifiable macroeconomic hypotheses for XAU/USD using rates,
+        description=f"""{NON_GATE_JSON_RULES}
+Propose 3-5 falsifiable macroeconomic hypotheses for XAU/USD using rates,
 inflation, real yields, and the yield curve. Define each target, horizon, expected sign,
-and failure condition. Request missing resources explicitly.
+and failure condition. Request missing resources explicitly. Return this exact shape:
+{{"schema_version":"agent_payload_v1","agent":"economist","status":"PASS|BLOCKED|FAIL",
+"summary":"...","hypotheses":[{{"id":"H1","target":"...","horizon":"...",
+"expected_sign":"positive|negative|mixed|nonlinear|unknown","failure_condition":"..."}}],
+"metrics":{{}},"evidence":[{{"type":"dataset|tool_result|file|metric|assumption",
+"description":"...","path":null,"value":null}}],"blocking_reasons":[],
+"resource_requests":[{{"resource":"...","reason":"...","required_for":"..."}}]}}.
+Use 1-5 hypotheses. BLOCKED/FAIL requires at least one blocking_reasons item.
 
 Historical archive context is research memory only; do not treat it as validated
 performance, a forecast, or a gate result. Do not repeat a failed hypothesis unless
 the changed variables and the reason for retesting are explicit.
 Archived context:
 {memory_text}""",
-        expected_output="A hypothesis register for downstream research; no gate JSON is required for this task.",
+        expected_output="One exact economist agent_payload_v1 JSON object.",
         agent=a["economist"],
     )
     t_data = Task(
-        description=f"""Load the required datasets from the private, verified historical archive.
-Do not call FRED or Twelve Data from an agent run and do not attempt a full-history API
-download. The archive updater runs separately after market close.
+        description=f"""Acquire the required datasets using this cost-aware order:
+1. Read the private verified archive first. Never call a live provider for a series whose
+   archived history adequately covers the requested research window.
+2. If archive data are missing, inaccessible, or do not cover the required period, use an
+   already supplied operator CSV if available.
+3. Only for an uncovered series, use the relevant live FRED/Twelve Data credential if
+   configured. Do not redownload full history when a narrow gap is sufficient.
+4. If none of these sources can provide a dataset, stop with status=BLOCKED and add an
+   exact resource_requests item naming the series, required columns, period, and reason.
+   The Streamlit operator can then upload or paste that CSV. Never guess or synthesize data.
 
 Call fetch_fred_series for each exact series ID: DFII10, DGS10, DGS2, and T10YIE;
 call fetch_twelve_data_time_series with symbol=\"XAU/USD\", interval=\"1day\".
-The archive must cover the research window beginning {start_date}; the reference run date is
-{end_date}. Each tool verifies the remote CSV against its manifest SHA-256, materializes the
-CSV as an input artifact, and returns a compact provenance manifest.
+The research window begins {start_date}; the reference run date is {end_date}. Each tool
+materializes its chosen source as an input artifact and returns compact provenance. Distinguish
+VERIFIED_ARCHIVE, LIVE_API, and USER_PROVIDED. For USER_PROVIDED data, validate the schema and
+structure, treat it as the operator-authorized analytical input, but explicitly say its source
+authenticity was not independently verified. Carry this provenance into the DATA_GATE and
+downstream handoffs; never relabel manual data as provider-verified.
 Then call validate_time_order_and_missingness with the exact dataset_id returned by each
 loader (date_column=\"date\" for FRED and \"datetime\" for Twelve Data). It must use the
 archive's previously recorded validation and integrity evidence; do not revalidate historical
 values on every run. Never pass raw CSV rows back to the model or validation tool.
 
 {JSON_RULES}
-Set gate=\"DATA_GATE\". Report every dataset, row count, date range, source, last observation,
-archived validation status, and tool evidence. Mark a dataset acquired only if its archive
-loader returned data and its manifest/checksum passed. If archive access, provenance,
-freshness, or integrity fails, add an exact resource_requests item and use BLOCKED or FAIL.
+Set gate=\"DATA_GATE\". Report each dataset, row count, date range, source class, last
+observation, validation/integrity evidence, and tool evidence. Mark a dataset acquired only
+when the chosen source returned it and deterministic checks passed. If a dataset is missing,
+stale, malformed, or has mismatched provenance, add an exact resource_requests item and use
+BLOCKED or FAIL. Downstream agents must not proceed unless DATA_GATE is PASS.
 """,
         expected_output="One valid DATA_GATE JSON object.",
         agent=a["data_engineer"],
         context=[t_econ],
     )
     t_quant = Task(
-        description=f"""Design and implement a research-only XGBoost experiment. Put preprocessing in a
+        description=f"""{NON_GATE_JSON_RULES}
+Proceed only if DATA_GATE is PASS. Use datasets and provenance passed in the
+Data Engineer checkpoint; do not refetch them or substitute remembered values. If DATA_GATE
+is not PASS, return a BLOCKED result without analysis. Return this exact shape:
+{{"schema_version":"agent_payload_v1","agent":"quant_researcher","status":"PASS|BLOCKED|FAIL",
+"summary":"...","experiment":{{"method":"...","target":"...","horizon":"...",
+"validation_plan":"...","code_or_artifact":"...","metrics":{{}},"limitations":[]}},
+"metrics":{{}},"evidence":[{{"type":"dataset|tool_result|file|metric|assumption",
+"description":"...","path":null,"value":null}}],"blocking_reasons":[],
+"resource_requests":[{{"resource":"...","reason":"...","required_for":"..."}}]}}.
+BLOCKED/FAIL requires at least one blocking_reasons item. Do not describe unexecuted code or
+uncomputed metrics as completed results; code_or_artifact may contain proposed code or an artifact path.
+
+Design and implement a research-only XGBoost experiment. Put preprocessing in a
 Pipeline. Use sequential non-overlapping test blocks, purge at least the target horizon
 before each test block, and an explicit embargo after each test block. Report fold-level
 results, calibration, turnover, and limitations. Report executable performance metrics
@@ -100,12 +139,14 @@ executable evidence.
 
 {SIGNAL_CONTRACT}
 This is a paper signal only and must never be presented as a final or live decision.""",
-        expected_output="Reproducible experiment code and results with explicit split indices and no fabricated metrics.",
+        expected_output="One exact quant_researcher agent_payload_v1 JSON object; code and computed metrics are explicitly distinguished.",
         agent=a["quant"],
         context=[t_econ, t_data],
     )
     t_audit = Task(
-        description=f"""Audit the quant code and split logic with the audit tool. Reject shuffle=True,
+        description=f"""Proceed only if the preceding Quant Researcher payload passed deterministic
+schema validation and status=PASS. Otherwise return BLOCKED with a resource request. Audit the
+quant code and split logic with the audit tool. Reject shuffle=True,
 unsafe train_test_split, preprocessing outside Pipeline, missing purge, missing embargo,
 future-feature use, and test-set tuning.
 

@@ -8,6 +8,27 @@ from unittest.mock import patch
 from checkpoint_runner import AGENT_KEYS, input_fingerprint, latest_resumable_run, run_checkpointed_crew
 
 
+def _economist_payload():
+    return {
+        "schema_version": "agent_payload_v1", "agent": "economist", "status": "PASS",
+        "summary": "hypothesis register", "hypotheses": [{
+            "id": "H1", "target": "gold returns", "horizon": "20d",
+            "expected_sign": "positive", "failure_condition": "relationship reverses",
+        }], "metrics": {}, "evidence": [], "blocking_reasons": [], "resource_requests": [],
+    }
+
+
+def _quant_payload():
+    return {
+        "schema_version": "agent_payload_v1", "agent": "quant_researcher", "status": "PASS",
+        "summary": "experiment design", "experiment": {
+            "method": "walk-forward", "target": "gold returns", "horizon": "20d",
+            "validation_plan": "purged sequential folds", "code_or_artifact": "test fixture",
+            "metrics": {}, "limitations": [],
+        }, "metrics": {}, "evidence": [], "blocking_reasons": [], "resource_requests": [],
+    }
+
+
 class FakeCrew:
     calls = 0
     fail_once = True
@@ -29,7 +50,12 @@ class FakeCrew:
             "Agent 7": "STRESS_GATE",
             "Agent 8": "CIO_GATE",
         }.get(role)
-        payload = {"summary": f"completed {role}"}
+        if role == "Agent 1":
+            payload = _economist_payload()
+        elif role == "Agent 3":
+            payload = _quant_payload()
+        else:
+            payload = {"summary": f"completed {role}"}
         if gate:
             payload = {
                 "schema_version": "1.0",
@@ -48,6 +74,67 @@ class FakeCrew:
 
 
 class CheckpointRunnerTests(unittest.TestCase):
+    def test_malformed_economist_output_is_rejected_before_data_engineer_runs(self):
+        class MalformedEconomistCrew:
+            calls = 0
+
+            def __init__(self, agents, tasks, **kwargs):
+                pass
+
+            def kickoff(self):
+                MalformedEconomistCrew.calls += 1
+                return SimpleNamespace(tasks_output=[SimpleNamespace(raw='{"summary":"not enough"}')])
+
+        agents = {key: SimpleNamespace(role=f"Agent {index}") for index, key in enumerate(AGENT_KEYS, start=1)}
+        tasks = [SimpleNamespace(agent=agents[key], description=f"task {index}", context=[])
+                 for index, key in enumerate(AGENT_KEYS, start=1)]
+        with tempfile.TemporaryDirectory() as directory, patch("checkpoint_runner.Crew", MalformedEconomistCrew):
+            result = run_checkpointed_crew(
+                agents=agents, tasks=tasks, artifacts_root=Path(directory), run_id="streamlit_bad_economist"
+            )
+        self.assertEqual(1, MalformedEconomistCrew.calls)
+        self.assertEqual("Agent 1", result["failed_agent"])
+        self.assertIn("strict agent_payload_v1 validation", result["failure_reason"])
+
+    def test_blocked_data_gate_stops_before_quant_and_requests_manual_data(self):
+        class BlockedDataCrew:
+            calls = 0
+
+            def __init__(self, agents, tasks, **kwargs):
+                self.agent = agents[0]
+
+            def kickoff(self):
+                BlockedDataCrew.calls += 1
+                if self.agent.role == "Agent 1":
+                    payload = _economist_payload()
+                else:
+                    payload = {
+                        "schema_version": "1.0", "gate": "DATA_GATE", "status": "BLOCKED",
+                        "generated_at_utc": "2026-12-16T00:00:00Z", "run_id": "unit-run",
+                        "summary": "Missing data", "metrics": {}, "thresholds": {}, "evidence": [],
+                        "blocking_reasons": ["archive and API unavailable"],
+                        "resource_requests": [{"resource": "DGS10", "reason": "missing series", "required_for": "DATA_GATE"}],
+                    }
+                return SimpleNamespace(tasks_output=[SimpleNamespace(raw=json.dumps(payload))])
+
+        agents = {key: SimpleNamespace(role=f"Agent {index}") for index, key in enumerate(AGENT_KEYS, start=1)}
+        tasks = [SimpleNamespace(agent=agents[key], description=f"task {index}", context=[])
+                 for index, key in enumerate(AGENT_KEYS, start=1)]
+        with tempfile.TemporaryDirectory() as directory, patch("checkpoint_runner.Crew", BlockedDataCrew):
+            root = Path(directory)
+            result = run_checkpointed_crew(
+                agents=agents, tasks=tasks, artifacts_root=root, run_id="streamlit_waiting_data"
+            )
+            saved = json.loads((root / "streamlit_waiting_data/run_manifest.json").read_text())
+            data_checkpoint = json.loads(
+                (root / "streamlit_waiting_data/checkpoints/02_data_engineer.json").read_text()
+            )
+        self.assertEqual(2, BlockedDataCrew.calls)
+        self.assertTrue(result["awaiting_data_input"])
+        self.assertTrue(saved["awaiting_data_input"])
+        self.assertFalse(saved["resume_allowed"])
+        self.assertEqual("WAITING_FOR_DATA", data_checkpoint["status"])
+
     def test_failed_stage_is_saved_and_resume_skips_completed_stage(self):
         FakeCrew.calls = 0
         FakeCrew.fail_once = True
@@ -89,7 +176,7 @@ class CheckpointRunnerTests(unittest.TestCase):
 
             def kickoff(self):
                 if self.agent.role == "Agent 1":
-                    payload = {"summary": "completed Economist"}
+                    payload = _economist_payload()
                 else:
                     payload = {
                         "schema_version": "1.0",

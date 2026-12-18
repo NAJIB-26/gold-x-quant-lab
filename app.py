@@ -27,12 +27,60 @@ from control_config import ControlConfig, advisory_score, apply_model_config, sa
 from llm_router import build_llm, configured_provider_names, provider_requirement_names, tools_preflight
 from runtime_config import llm_configuration_snapshot, load_runtime_secrets, secret_typo_hints
 from tasks import build_tasks
+from tools.manual_data import DATASET_SPECS, save_manual_csv, user_manifest
 
-APP_REVISION = "checkpoint-diagnostics-v3"
+APP_REVISION = "archive-first-agent-contracts-v1"
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 ARTIFACTS_ROOT = Path(os.getenv("GOLD_X_QUANT_ARTIFACTS_ROOT", PROJECT_ROOT / "artifacts"))
+os.environ.setdefault("ARTIFACT_INPUT_DIR", str(ARTIFACTS_ROOT / "input_data"))
+
+
+@st.dialog("إدخال بيانات السوق المطلوبة")
+def _manual_data_dialog() -> None:
+    st.write(
+        "لم تتوفر بعض البيانات من الأرشيف أو المصدر الحي. أدخل السلاسل المطلوبة أدناه "
+        "بملف CSV أو بلصق محتوى CSV. ستُفحص البنية والتواريخ والقيم؛ يظل المصدر موسومًا "
+        "بأنه مقدّم من المستخدم وغير متحقق منه استقلاليًا."
+    )
+    requested_ids = st.session_state.get("manual_requested_ids") or list(DATASET_SPECS)
+    requested_ids = [item for item in requested_ids if item in DATASET_SPECS]
+    saved = []
+    errors = []
+    with st.form("manual_market_data_form", clear_on_submit=False):
+        payloads = {}
+        for dataset_id in requested_ids:
+            spec = DATASET_SPECS[dataset_id]
+            with st.expander(spec["title"], expanded=True):
+                st.caption("الأعمدة المطلوبة: " + ", ".join(spec["required"]))
+                upload = st.file_uploader(
+                    f"ارفع ملف CSV لـ {dataset_id}", type=["csv"], key=f"manual_file_{dataset_id}"
+                )
+                pasted = st.text_area(
+                    f"أو الصق CSV لـ {dataset_id}", height=100,
+                    placeholder=",".join(spec["required"]), key=f"manual_paste_{dataset_id}"
+                )
+                payloads[dataset_id] = upload.getvalue() if upload else pasted.strip() or None
+        submitted = st.form_submit_button("فحص البيانات وحفظها لهذا التشغيل", type="primary")
+    if submitted:
+        for dataset_id, content in payloads.items():
+            if content is None:
+                continue
+            try:
+                saved.append(save_manual_csv(dataset_id, content, ARTIFACTS_ROOT))
+            except ValueError as exc:
+                errors.append(f"{dataset_id}: {exc}")
+        st.session_state["manual_input_errors"] = errors
+        if saved and not errors:
+            st.session_state["show_manual_data"] = False
+            st.session_state["manual_inputs_saved"] = [item["dataset_id"] for item in saved]
+            st.session_state.pop("manual_requested_ids", None)
+            st.rerun()
+        if not saved and not errors:
+            st.warning("لم يتم اختيار أي ملف أو لصق بيانات.")
+        for error in errors:
+            st.error(error)
 
 
 def _redact_text(value: str) -> str:
@@ -129,10 +177,20 @@ def _latest_observation(path: Path, date_column: str, value_column: str) -> dict
         if frame.empty:
             return None
         last = frame.iloc[-1]
+        manifest_path = path.with_suffix(".manifest.json")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+        source_class = manifest.get("source_class", "VERIFIED_ARCHIVE")
+        source_label = {
+            "VERIFIED_ARCHIVE": "أرشيف موثق",
+            "LIVE_API": "مصدر حي",
+            "USER_PROVIDED": "مدخل المستخدم",
+        }.get(source_class, "مصدر غير محدد")
         return {
             "date": last[date_column].date().isoformat(),
             "value": float(last[value_column]),
             "history": frame[[date_column, value_column]].set_index(date_column),
+            "source_class": source_class,
+            "source_label": source_label,
         }
     except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
         return None
@@ -217,8 +275,8 @@ def _render_market_dashboard_content() -> None:
     gold = _latest_observation(input_dir / "XAU_USD.csv", "datetime", "close")
     if gold:
         with st.container(border=True):
-            st.metric("سعر الذهب XAU/USD", f"${gold['value']:,.2f}", help=f"آخر مشاهدة: {gold['date']} · Twelve Data")
-            st.caption(f"USD لكل أونصة تروي · آخر مشاهدة: {gold['date']} · Twelve Data")
+            st.metric("سعر الذهب XAU/USD", f"${gold['value']:,.2f}", help=f"آخر مشاهدة: {gold['date']} · {gold['source_label']}")
+            st.caption(f"USD لكل أونصة تروي · آخر مشاهدة: {gold['date']} · {gold['source_label']}")
         with st.expander("سجل سعر الذهب — آخر 90 مشاهدة", expanded=False):
             st.line_chart(gold["history"].tail(90), y="close", x_label="التاريخ", y_label="USD/oz")
     else:
@@ -235,7 +293,7 @@ def _render_market_dashboard_content() -> None:
             with st.container(border=True):
                 st.metric(series_id, f"{item['value']:.3f}%" if item else "غير متاح", help=label)
                 st.caption(label)
-                st.caption(f"آخر مشاهدة: {item['date']} · FRED" if item else "بانتظار بيانات FRED")
+                st.caption(f"آخر مشاهدة: {item['date']} · {item['source_label']}" if item else "بانتظار البيانات")
         macro_rows.append({
             "المؤشر": label,
             "FRED ID": series_id,
@@ -292,7 +350,7 @@ def _render_market_dashboard_content() -> None:
                 key=f"fred_chart_{series_id}",
                 config={"responsive": True, "displaylogo": False},
             )
-            st.caption(f"المصدر: FRED {series_id} · آخر مشاهدة: {item['date']} · {len(history):,} مشاهدة تاريخية")
+            st.caption(f"المصدر: {item['source_label']} · {series_id} · آخر مشاهدة: {item['date']} · {len(history):,} مشاهدة تاريخية")
 
 
 def _persist_streamlit_run(
@@ -492,7 +550,13 @@ def _archive_access() -> dict:
 
 archive_status = market_archive_status()
 archive_access = _archive_access()
-missing_data = [] if archive_access["ok"] else ["private verified market-data archive"]
+manual_ids = [
+    dataset_id for dataset_id in DATASET_SPECS
+    if user_manifest(dataset_id, ARTIFACTS_ROOT) is not None
+]
+live_data_keys = bool(os.getenv("FRED_API_KEY")) or bool(os.getenv("TWELVE_DATA_API_KEY"))
+data_source_available = bool(archive_access["ok"] or live_data_keys or manual_ids)
+missing_data = [] if data_source_available else ["verified archive, live data API, or manual datasets"]
 providers = configured_provider_names()
 llm_config = llm_configuration_snapshot()
 if "control_config" not in st.session_state:
@@ -515,17 +579,25 @@ with left:
     st.subheader("Resource status")
     if missing_data:
         st.error(
-            "تعذر الوصول إلى الأرشيف التاريخي الخاص. "
+            "لا يوجد حاليًا مصدر بيانات جاهز. "
             + ARCHIVE_REASON_MESSAGES.get(archive_access["reason"], ARCHIVE_REASON_MESSAGES["ERROR"])
-            + " لن يُنزّل التطبيق التاريخ كاملًا مباشرة من المزودين."
+            + " أضف مفتاح المصدر الحي عند الحاجة أو أدخل ملفات CSV يدويًا."
         )
         st.caption(f"رمز التشخيص: {archive_access['reason']}")
     else:
-        st.success(
-            "الأرشيف الخاص متاح ويُقرأ بنجاح؛ آخر مشاهدة ذهب: "
-            f"{archive_access.get('last_observation_date', 'غير معروف')}. "
-            "ستُقرأ بيانات التشغيل منه دون استدعاء FRED أو Twelve Data."
-        )
+        if archive_access["ok"]:
+            st.success(
+                "الأرشيف الخاص متاح؛ ستُفضّل بياناته، ولن يُستدعَ مصدر حي إلا عند وجود نقص. "
+                f"آخر مشاهدة ذهب بالأرشيف: {archive_access.get('last_observation_date', 'غير معروف')}."
+            )
+        else:
+            st.info(
+                "الأرشيف غير متاح؛ ستُستخدم ملفات المستخدم المتاحة، ثم مفاتيح البيانات الحية "
+                "للسلاسل التي لا يغطيها الأرشيف فقط."
+            )
+    if st.button("إدخال / رفع بيانات يدويًا", key="open_manual_data"):
+        st.session_state["show_manual_data"] = True
+        st.session_state["manual_requested_ids"] = list(DATASET_SPECS)
 with right:
     st.subheader("LLM status")
     if providers:
@@ -573,7 +645,7 @@ st.write(
 )
 
 preflight = tools_preflight()
-can_run = not missing_data and bool(providers) and preflight["ok"]
+can_run = data_source_available and bool(providers) and preflight["ok"]
 if preflight["ok"]:
     st.success("فحص الإعدادات الأولي جاهز: يوجد مزود مؤهل لاستدعاء الأدوات.")
 else:
@@ -689,8 +761,28 @@ if start_run or resume_run:
             if runner_result.get("failed_agent"):
                 st.error(
                     f"Run stopped at {runner_result['failed_agent']} (stage {runner_result.get('failed_stage')}). "
-                    "Earlier completed checkpoints were preserved; resume is available."
+                    + (
+                        "المعلومات السابقة محفوظة. أدخل البيانات المطلوبة ثم ابدأ تشغيلًا جديدًا؛ "
+                        "لن تُشغّل بقية الوكلاء على بيانات ناقصة."
+                        if runner_result.get("awaiting_data_input")
+                        else "Earlier completed checkpoints were preserved; resume is available."
+                    )
                 )
+                if runner_result.get("awaiting_data_input"):
+                    st.session_state["show_manual_data"] = True
+                    requested_ids = []
+                    for item in runner_result.get("checkpoints", [])[-1:]:
+                        output = item.get("output", {})
+                        requests = output.get("resource_requests", []) if isinstance(output, dict) else []
+                        request_text = " ".join(
+                            str(value) for request in requests if isinstance(request, dict)
+                            for value in request.values()
+                        ).upper()
+                        for dataset_id in DATASET_SPECS:
+                            aliases = (dataset_id, "XAU/USD", "XAUUSD") if dataset_id == "XAU_USD" else (dataset_id,)
+                            if any(alias in request_text for alias in aliases):
+                                requested_ids.append(dataset_id)
+                    st.session_state["manual_requested_ids"] = list(dict.fromkeys(requested_ids)) or list(DATASET_SPECS)
                 failure_reason = runner_result.get("failure_reason")
                 if failure_reason:
                     with st.expander("Failure details (credentials redacted)", expanded=True):
@@ -709,6 +801,9 @@ if start_run or resume_run:
             st.info("No prior checkpoint was discarded. Correct the input or configuration and resume the same run.")
 
 _render_agent_failures(st.session_state.get("agent_trace"))
+
+if st.session_state.get("show_manual_data"):
+    _manual_data_dialog()
 
 st.divider()
 trace_tab, signals_tab, collaboration_tab, controls_tab, monitoring_tab, operator_tab = st.tabs([

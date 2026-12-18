@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 from crewai import Crew, Process
 
-from agent_trace import _parse_payload
+from agent_contracts import validate_non_gate_agent_payload
 from gate_results import validate_gate_result
 
 AGENT_KEYS = (
@@ -242,11 +242,21 @@ def run_checkpointed_crew(
             result = crew.kickoff()
             outputs = getattr(result, "tasks_output", []) or []
             raw = _redact(getattr(outputs[0], "raw", result) if outputs else result)
-            parsed = _parse_payload(raw)
-            if not parsed and not raw.strip():
-                raise ResumeBlocked(f"{agent_key}: empty output")
-            if index > 1 and parsed is None:
-                raise ResumeBlocked(f"{agent_key}: output was not valid JSON")
+            try:
+                parsed = json.loads(raw.strip())
+            except json.JSONDecodeError as exc:
+                raise ResumeBlocked(
+                    f"{agent_key}: output must be exactly one JSON object; {exc.msg}"
+                ) from exc
+            if not isinstance(parsed, dict):
+                raise ResumeBlocked(f"{agent_key}: output must be a JSON object")
+            if agent_key in {"economist", "quant"}:
+                validation_errors = validate_non_gate_agent_payload(agent_key, parsed)
+                if validation_errors:
+                    raise ResumeBlocked(
+                        f"{agent_key}: output failed strict agent_payload_v1 validation: "
+                        + "; ".join(validation_errors)
+                    )
             expected_gate = GATE_EXPECTATIONS.get(agent_key)
             if expected_gate:
                 # The orchestrator, not the LLM, owns the authoritative run id.
@@ -292,6 +302,40 @@ def run_checkpointed_crew(
                 except Exception as publish_error:  # storage failure must not fabricate a task failure
                     manifest["last_publish_error"] = _redact(publish_error)
                     _write_manifest(run_root, manifest)
+            if agent_key == "data_engineer" and parsed.get("status") in {"BLOCKED", "FAIL", "NO_GO"}:
+                # Incomplete market inputs must never be handed to quant/risk agents.
+                checkpoint["status"] = "WAITING_FOR_DATA"
+                _write_json(_checkpoint_path(run_root, index, agent_key), checkpoint)
+                manifest.update({
+                    "status": "FAILED",
+                    "current_stage": index,
+                    "last_successful_task": index - 1,
+                    "completed_agents": [item["agent"] for item in checkpoints[:-1]],
+                    "failed_agent": getattr(agents[agent_key], "role", agent_key),
+                    "failed_stage": index,
+                    "awaiting_data_input": True,
+                    "resume_allowed": False,
+                    "input_fingerprint": input_fingerprint(fingerprint_root),
+                })
+                _write_manifest(run_root, manifest)
+                if publish_checkpoint:
+                    try:
+                        publish_checkpoint(run_root, run_id)
+                    except Exception as publish_error:
+                        manifest["last_publish_error"] = _redact(publish_error)
+                        _write_manifest(run_root, manifest)
+                return {
+                    "run_id": run_id,
+                    "status": "FAILED",
+                    "run_root": run_root,
+                    "manifest": manifest,
+                    "raw_outputs": raw_outputs,
+                    "checkpoints": checkpoints,
+                    "failed_agent": manifest["failed_agent"],
+                    "failed_stage": index,
+                    "failure_reason": "DATA_GATE blocked: required market data must be supplied before downstream analysis.",
+                    "awaiting_data_input": True,
+                }
         except Exception as exc:
             failure = {
                 "schema_version": "agent_checkpoint_v1",

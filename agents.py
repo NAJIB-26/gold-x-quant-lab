@@ -27,8 +27,8 @@ def build_agents() -> dict[str, Agent]:
         llm=llm, allow_delegation=False, verbose=True,
     )
     data_engineer = Agent(
-        role="Data Engineer", goal="Acquire, normalize, validate, and document real FRED and Twelve Data inputs.",
-        backstory=COMMON + " You own data lineage, timestamps, missingness, revisions, and point-in-time integrity.",
+        role="Data Engineer", goal="Prefer verified archive data; use manual inputs or live APIs only for uncovered series, and document validation and provenance.",
+        backstory=COMMON + " You minimize subscription/API calls, halt on missing required data, request exact operator inputs, and own source lineage, timestamps, freshness, missingness, revisions, and point-in-time integrity. A checksum or user authorization never proves source authenticity.",
         tools=[fetch_fred_series, fetch_twelve_data_time_series, validate_time_order_and_missingness],
         llm=llm, allow_delegation=False, verbose=True,
     )
