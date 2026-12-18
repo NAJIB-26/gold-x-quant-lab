@@ -14,19 +14,6 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - '.github/workflows/quant-lab.yml'
-      - '.github/workflows/market-data-archive.yml'
-      - 'audit_store.py'
-      - 'app.py'
-      - 'tasks.py'
-      - 'tools/data_tools.py'
-      - 'scripts/update_market_archive.py'
-      - 'tests/test_audit_store.py'
-      - 'tests/test_data_tools.py'
-      - 'tests/test_market_archive_update.py'
-      - 'tests/test_streamlit_integration.py'
-      - 'README.md'
 
 concurrency:
   group: gold-x-quant-lab-daily-budget
@@ -37,7 +24,33 @@ permissions:
   contents: read
 
 jobs:
+  unit-tests:
+    # Runs on every push. No secrets, no LLM calls, no budget use.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Run unit tests
+        env:
+          LLM_DAILY_BUDGET_FILE: ''
+          LLM_DAILY_BUDGET_REQUIRED: 'false'
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
+
   run-quant-lab:
+    # The LLM crew consumes the shared daily budget, so it runs only when started
+    # on purpose (Actions > Gold X Quant Lab > Run workflow), never on a code push.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
