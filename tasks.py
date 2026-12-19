@@ -100,14 +100,13 @@ loader (date_column=\"date\" for FRED and \"datetime\" for Twelve Data). It must
 archive's previously recorded validation and integrity evidence; do not revalidate historical
 values on every run. Never pass raw CSV rows back to the model or validation tool.
 
-{JSON_RULES}
-Set gate=\"DATA_GATE\". Report each dataset, row count, date range, source class, last
-observation, validation/integrity evidence, and tool evidence. Mark a dataset acquired only
-when the chosen source returned it and deterministic checks passed. If a dataset is missing,
-stale, malformed, or has mismatched provenance, add an exact resource_requests item and use
-BLOCKED or FAIL. Downstream agents must not proceed unless DATA_GATE is PASS.
+Do not write JSON. When every tool call has finished, reply with one short plain sentence
+naming the datasets you loaded and any tool error you saw. The DATA_GATE is computed by the
+orchestrator from the saved datasets (rows, date range, checksum, order, duplicates, missing
+values, freshness and provenance), so a long reply adds nothing. Never invent data: if a tool
+fails, say which one and stop.
 """,
-        expected_output="One valid DATA_GATE JSON object.",
+        expected_output="One short sentence listing the datasets loaded.",
         agent=a["data_engineer"],
         context=[t_econ],
     )
