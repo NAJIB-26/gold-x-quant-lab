@@ -1,0 +1,5 @@
+[server]
+# Streamlit's local source watcher evicts project modules from sys.modules at
+# script-run start. On concurrent sessions this can race with imports (KeyError).
+# Streamlit Cloud redeploys/restarts the app when the connected Git revision changes.
+fileWatcherType = "none"
