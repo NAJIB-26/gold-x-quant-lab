@@ -36,12 +36,18 @@ missing resources in the parent gate object. NO_ACTION without a complete price
 anchor and range is a decision note, not a paper-tradable signal.
 """
 
+COMPACT_RULE = """
+Length limit: the provider truncates long replies and a cut-off JSON fails validation.
+Keep the whole JSON under 400 words; short sentences; at most 3 evidence items; no code
+blocks or line breaks inside strings; never paste code or tables into any field.
+"""
+
 NON_GATE_JSON_RULES = """
 Return exactly one JSON object, with no Markdown or text outside it. Use exactly the listed
 keys, include every required field, and use the JSON types shown. Do not add unknown keys.
 The orchestrator validates the object against a strict Pydantic schema before the next
 agent starts. A validation failure blocks the workflow; never claim a pass without evidence.
-"""
+"""+COMPACT_RULE
 
 
 def build_tasks(a: dict, memory_context: list[dict] | None = None):
@@ -125,7 +131,7 @@ is not PASS, return a BLOCKED result without analysis. Return this exact shape:
 "description":"...","path":null,"value":null}}],"blocking_reasons":[],
 "resource_requests":[{{"resource":"...","reason":"...","required_for":"..."}}]}}.
 BLOCKED/FAIL requires at least one blocking_reasons item. Do not describe unexecuted code or
-uncomputed metrics as completed results; code_or_artifact may contain proposed code or an artifact path.
+uncomputed metrics as completed results; code_or_artifact is one short sentence or an artifact path (under 200 characters, no code).
 
 Design and implement a research-only XGBoost experiment. Put preprocessing in a
 Pipeline. Use sequential non-overlapping test blocks, purge at least the target horizon
@@ -152,7 +158,7 @@ quant code and split logic with the audit tool. Reject shuffle=True,
 unsafe train_test_split, preprocessing outside Pipeline, missing purge, missing embargo,
 future-feature use, and test-set tuning.
 
-{JSON_RULES}
+{JSON_RULES}{COMPACT_RULE}
 Set gate=\"AUDIT_GATE\". Include one metric per rule and code-reference evidence.
 """,
         expected_output="One valid AUDIT_GATE JSON object.",
@@ -167,7 +173,7 @@ unless supplied evidence supports higher costs. Call check_trading_costs with th
 numeric values, state the result, and document a liquid XAU/USD assumption. If audit
 failed or evidence is missing, return BLOCKED.
 
-{JSON_RULES}
+{JSON_RULES}{COMPACT_RULE}
 Set gate="TRADING_GATE" and include cost-tool evidence and thresholds.
 {SIGNAL_CONTRACT}
 Never call it a final decision or live order.
@@ -181,7 +187,7 @@ Never call it a final decision or live order.
 actual results. Apply a 15% maximum drawdown limit unless another limit is supplied.
 If trading failed, return BLOCKED.
 
-{JSON_RULES}
+{JSON_RULES}{COMPACT_RULE}
 Set gate=\"RISK_GATE\" and include drawdown metrics, limit thresholds, and evidence.
 """,
         expected_output="One valid RISK_GATE JSON object.",
@@ -195,7 +201,7 @@ the deterministic crisis reports produced by backtest.py when present, including
 status, SHA-backed file evidence, costs, and baseline comparison. Do not manufacture
 crisis results when data are absent; issue a resource request.
 
-{JSON_RULES}
+{JSON_RULES}{COMPACT_RULE}
 Set gate=\"STRESS_GATE\" and include tested-period and sensitivity evidence.
 """,
         expected_output="One valid STRESS_GATE JSON object.",
@@ -207,7 +213,7 @@ Set gate=\"STRESS_GATE\" and include tested-period and sensitivity evidence.
 prose. The deterministic orchestrator will compute the final decision from those files.
 Summarize the evidence only and never override a failed or blocked gate.
 
-{JSON_RULES}
+{JSON_RULES}{COMPACT_RULE}
 Set gate=\"CIO_GATE\". Use status=\"NO_GO\" if any required gate is not PASS;
 otherwise use GO_FOR_FURTHER_RESEARCH. This workflow never approves production deployment
 or live trading.""",
