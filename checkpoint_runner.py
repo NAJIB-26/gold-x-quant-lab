@@ -14,6 +14,7 @@ from typing import Any, Callable
 from crewai import Crew, Process
 
 from agent_contracts import validate_non_gate_agent_payload
+from data_gate import build_data_gate
 from gate_results import validate_gate_result
 
 AGENT_KEYS = (
@@ -242,12 +243,18 @@ def run_checkpointed_crew(
             result = crew.kickoff()
             outputs = getattr(result, "tasks_output", []) or []
             raw = _redact(getattr(outputs[0], "raw", result) if outputs else result)
-            try:
-                parsed = json.loads(raw.strip())
-            except json.JSONDecodeError as exc:
-                raise ResumeBlocked(
-                    f"{agent_key}: output must be exactly one JSON object; {exc.msg}"
-                ) from exc
+            if agent_key == "data_engineer":
+                # The agent's job is to call the data tools. The gate itself is computed from
+                # the materialized datasets, so a truncated or malformed LLM JSON reply can no
+                # longer block the run (nor can an LLM vouch for data that is not there).
+                parsed = build_data_gate(Path(fingerprint_root) / "input_data", run_id).to_dict()
+            else:
+                try:
+                    parsed = json.loads(raw.strip())
+                except json.JSONDecodeError as exc:
+                    raise ResumeBlocked(
+                        f"{agent_key}: output must be exactly one JSON object; {exc.msg}"
+                    ) from exc
             if not isinstance(parsed, dict):
                 raise ResumeBlocked(f"{agent_key}: output must be a JSON object")
             if agent_key in {"economist", "quant"}:

@@ -1,6 +1,9 @@
+import csv
+import hashlib
 import json
 import tempfile
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -27,6 +30,28 @@ def _quant_payload():
             "metrics": {}, "limitations": [],
         }, "metrics": {}, "evidence": [], "blocking_reasons": [], "resource_requests": [],
     }
+
+
+def write_datasets(root: Path, *, skip: tuple[str, ...] = ()) -> None:
+    """Materialize the five required datasets the way the data tools do."""
+    directory = root / "input_data"
+    directory.mkdir(parents=True, exist_ok=True)
+    last = date.today() - timedelta(days=1)
+    days = [last - timedelta(days=offset) for offset in range(4, -1, -1)]
+    for series, column in (("DFII10", "date"), ("DGS10", "date"), ("DGS2", "date"),
+                           ("T10YIE", "date"), ("XAU_USD", "datetime")):
+        if series in skip:
+            continue
+        csv_path = directory / f"{series}.csv"
+        with csv_path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow([column, "value"])
+            for index, day in enumerate(days):
+                writer.writerow([day.isoformat(), 1.0 + index])
+        (directory / f"{series}.manifest.json").write_text(json.dumps({
+            "source": f"test:{series}", "verified_at_utc": "2026-12-01T00:00:00+00:00",
+            "sha256": hashlib.sha256(csv_path.read_bytes()).hexdigest(), "row_count": len(days),
+        }), encoding="utf-8")
 
 
 class FakeCrew:
@@ -143,6 +168,7 @@ class CheckpointRunnerTests(unittest.TestCase):
                  for index, key in enumerate(AGENT_KEYS, start=1)]
         with tempfile.TemporaryDirectory() as directory, patch("checkpoint_runner.Crew", FakeCrew):
             root = Path(directory)
+            write_datasets(root)
             first = run_checkpointed_crew(
                 agents=agents,
                 tasks=tasks,
@@ -169,49 +195,59 @@ class CheckpointRunnerTests(unittest.TestCase):
             self.assertEqual(8, manifest["last_successful_task"])
             self.assertFalse(manifest["resume_allowed"])
 
-    def test_data_engineer_checkpoint_rejects_wrong_gate_schema(self):
-        class WrongDataGateCrew:
+    def _truncated_data_engineer_crew(self, reply: str):
+        class TruncatedReplyCrew:
+            calls = 0
+
             def __init__(self, agents, tasks, **kwargs):
                 self.agent = agents[0]
 
             def kickoff(self):
-                if self.agent.role == "Agent 1":
-                    payload = _economist_payload()
-                else:
-                    payload = {
-                        "schema_version": "1.0",
-                        "gate": "AUDIT_GATE",
-                        "status": "PASS",
-                        "generated_at_utc": "2026-12-16T00:00:00Z",
-                        "run_id": "unit-run",
-                        "summary": "Wrong gate for Data Engineer.",
-                        "metrics": {},
-                        "thresholds": {},
-                        "evidence": [{"type": "dataset", "description": "test evidence"}],
-                        "blocking_reasons": [],
-                        "resource_requests": [],
-                    }
-                return SimpleNamespace(tasks_output=[SimpleNamespace(raw=json.dumps(payload))])
+                TruncatedReplyCrew.calls += 1
+                payload = json.dumps(_economist_payload()) if self.agent.role == "Agent 1" else reply
+                return SimpleNamespace(tasks_output=[SimpleNamespace(raw=payload)])
 
+        return TruncatedReplyCrew
+
+    def _run_two_stages(self, crew, root: Path, run_id: str):
         agents = {key: SimpleNamespace(role=f"Agent {index}") for index, key in enumerate(AGENT_KEYS, start=1)}
         tasks = [SimpleNamespace(agent=agents[key], description=f"task {index}", context=[])
                  for index, key in enumerate(AGENT_KEYS, start=1)]
-        with tempfile.TemporaryDirectory() as directory, patch("checkpoint_runner.Crew", WrongDataGateCrew):
-            root = Path(directory)
-            result = run_checkpointed_crew(
-                agents=agents,
-                tasks=tasks,
-                artifacts_root=root,
-                run_id="streamlit_wrong_data_gate",
-            )
+        with patch("checkpoint_runner.Crew", crew):
+            return run_checkpointed_crew(agents=agents, tasks=tasks, artifacts_root=root, run_id=run_id)
 
-            self.assertEqual("FAILED", result["status"])
-            self.assertEqual("Agent 2", result["failed_agent"])
-            self.assertIn("expected gate DATA_GATE, got AUDIT_GATE", result["failure_reason"])
-            failed_checkpoint = json.loads(
-                (root / "streamlit_wrong_data_gate/checkpoints/02_data_engineer.json").read_text()
-            )
-            self.assertEqual("FAILED", failed_checkpoint["status"])
+    def test_data_gate_is_computed_so_a_truncated_agent_reply_cannot_block_the_run(self):
+        crew = self._truncated_data_engineer_crew('{"schema_version": "1.0", "gate": "DATA_GATE", "summary": "Loaded DFII10 and')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_datasets(root)
+            result = self._run_two_stages(crew, root, "streamlit_truncated_reply")
+            gate = json.loads((root / "streamlit_truncated_reply/checkpoints/02_data_engineer.json").read_text())
+        # Stage 2 passed on computed facts; the run only stopped later (stage 3 reply is not a valid payload).
+        self.assertEqual("COMPLETED", gate["status"])
+        self.assertEqual("PASS", gate["output"]["status"])
+        self.assertEqual("DATA_GATE", gate["output"]["gate"])
+        self.assertEqual(5, gate["output"]["metrics"]["datasets_ready"])
+        self.assertEqual(3, result["failed_stage"])
+
+    def test_agent_cannot_pass_the_data_gate_for_data_that_is_missing(self):
+        passing_reply = json.dumps({
+            "schema_version": "1.0", "gate": "DATA_GATE", "status": "PASS",
+            "generated_at_utc": "2026-12-16T00:00:00Z", "run_id": "x", "summary": "all good",
+            "metrics": {}, "thresholds": {},
+            "evidence": [{"type": "dataset", "description": "claimed"}],
+            "blocking_reasons": [], "resource_requests": [],
+        })
+        crew = self._truncated_data_engineer_crew(passing_reply)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_datasets(root, skip=("DGS10",))
+            result = self._run_two_stages(crew, root, "streamlit_missing_series")
+            checkpoint = json.loads((root / "streamlit_missing_series/checkpoints/02_data_engineer.json").read_text())
+        self.assertTrue(result["awaiting_data_input"])
+        self.assertEqual("WAITING_FOR_DATA", checkpoint["status"])
+        self.assertEqual("BLOCKED", checkpoint["output"]["status"])
+        self.assertEqual(["DGS10"], [r["resource"] for r in checkpoint["output"]["resource_requests"]])
 
     def test_checkpoint_manifest_does_not_replace_final_manifest_or_input_fingerprint(self):
         FakeCrew.calls = 0
