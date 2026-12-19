@@ -66,6 +66,9 @@ and failure condition. Request missing resources explicitly. Return this exact s
 "description":"...","path":null,"value":null}}],"blocking_reasons":[],
 "resource_requests":[{{"resource":"...","reason":"...","required_for":"..."}}]}}.
 Use 1-5 hypotheses. BLOCKED/FAIL requires at least one blocking_reasons item.
+Keep the whole JSON under 350 words (the provider truncates long replies, which fails
+validation): 3 hypotheses at most, each text field under 20 words, summary under 30 words,
+at most 2 evidence items, no Markdown, no line breaks inside strings.
 
 Historical archive context is research memory only; do not treat it as validated
 performance, a forecast, or a gate result. Do not repeat a failed hypothesis unless
