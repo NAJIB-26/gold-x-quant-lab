@@ -34,7 +34,9 @@ APP_REVISION = "archive-first-agent-contracts-v1"
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 ARTIFACTS_ROOT = Path(os.getenv("GOLD_X_QUANT_ARTIFACTS_ROOT", PROJECT_ROOT / "artifacts"))
-os.environ.setdefault("ARTIFACT_INPUT_DIR", str(ARTIFACTS_ROOT / "input_data"))
+# Keep the tool and dashboard on the same artifact root on every Streamlit rerun.
+# setdefault can retain a stale per-run path when AppTest or a hosted session changes roots.
+os.environ["ARTIFACT_INPUT_DIR"] = str(ARTIFACTS_ROOT / "input_data")
 
 
 @st.dialog("إدخال بيانات السوق المطلوبة")
