@@ -81,7 +81,13 @@ def _record(agent: str, raw: str, index: int) -> dict[str, Any]:
     else:
         clean = " ".join(raw.split())
         summary = clean[:700] if clean else "No output was returned."
-        if agent in TEXT_ALLOWED_AGENTS and clean:
+        if agent == "Data Engineer" and clean and "{" not in clean:
+            # One-line note only; DATA_GATE itself is computed deterministically
+            # by data_gate.py from the saved files.
+            decision = "DATA_GATE_COMPUTED"
+            certainty = "review"
+            evidence_items, missing, blockers, metrics = [], [], [], {}
+        elif agent in TEXT_ALLOWED_AGENTS and clean:
             decision = "HYPOTHESIS_REGISTER"
             certainty = "review"
             evidence_items, missing, blockers, metrics = [], [], [], {}

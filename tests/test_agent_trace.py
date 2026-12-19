@@ -37,10 +37,14 @@ class AgentTraceTests(unittest.TestCase):
         self.assertEqual(result["decision"], "UNSTRUCTURED_OUTPUT")
         self.assertTrue(result["blocking_reasons"])
 
-    def test_data_engineer_requires_json(self):
+    def test_data_engineer_text_note_is_deterministic_gate(self):
         result = normalize_agent_output("Data Engineer", "Dataset fetch completed successfully.")
+        self.assertEqual(result["decision"], "DATA_GATE_COMPUTED")
+        self.assertFalse(result["blocking_reasons"])
+
+    def test_data_engineer_empty_output_still_fails(self):
+        result = normalize_agent_output("Data Engineer", "  ")
         self.assertEqual(result["decision"], "UNSTRUCTURED_OUTPUT")
-        self.assertTrue(result["blocking_reasons"])
 
     def test_gate_json_requires_status_and_summary(self):
         result = normalize_agent_output("Data Engineer", '{"metrics": {}}')
@@ -50,3 +54,11 @@ class AgentTraceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DataEngineerTextTests(unittest.TestCase):
+    def test_data_engineer_one_line_note_is_not_a_failure(self):
+        from agent_trace import normalize_agent_output
+        record = normalize_agent_output("Data Engineer", "Loaded: FRED and XAU_USD datasets.")
+        self.assertEqual(record["decision"], "DATA_GATE_COMPUTED")
+        self.assertEqual(record["blocking_reasons"], [])
