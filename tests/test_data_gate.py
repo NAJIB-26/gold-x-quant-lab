@@ -63,3 +63,10 @@ class DataGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EvidenceTypePromptTests(unittest.TestCase):
+    def test_gate_prompt_lists_allowed_evidence_types(self):
+        import tasks
+        for name in ("file", "metric", "tool_result", "dataset", "code_reference"):
+            self.assertIn(f'"{name}"', tasks.JSON_RULES)

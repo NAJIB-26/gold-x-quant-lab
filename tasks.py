@@ -12,6 +12,8 @@ A PASS requires measurable evidence. FAIL, BLOCKED, and NO_GO require blocking_r
 Never invent observations, metrics, credentials, or performance.
 The summary is an auditable handoff for the next agent: state what was tested,
 what the evidence supports, what remains uncertain, and the exact next action.
+Every evidence item's "type" must be exactly one of: "file", "metric", "tool_result",
+"dataset", "code_reference" (no other value, e.g. not "assumption" or "scenario").
 Evidence descriptions must identify the dataset, tool result, file, or metric;
 resource_requests must name the missing item, why it is needed, and which downstream
 stage is blocked. Do not expose private chain-of-thought; provide concise conclusions
