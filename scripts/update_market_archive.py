@@ -19,7 +19,11 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from audit_store import append_verified_market_series, read_verified_market_series
+from audit_store import (
+    append_verified_market_series,
+    archive_access_check,
+    read_verified_market_series,
+)
 
 
 BOOTSTRAP_START = date(2008, 1, 1)
@@ -258,6 +262,13 @@ def update(mode: str, end_date: date | None = None) -> dict[str, Any]:
         missing_archive.append("ARCHIVE_STORE_GITHUB_REPO (or AUDIT_STORE_GITHUB_REPO)")
     if missing_archive:
         raise RuntimeError("Missing required configuration: " + ", ".join(missing_archive))
+    archive_check = archive_access_check()
+    if archive_check.get("reason") not in {"OK", "ARCHIVE_EMPTY"}:
+        reason = archive_check.get("reason", "UNKNOWN")
+        raise RuntimeError(
+            "Private archive access preflight failed "
+            f"({reason}); verify the archive token can read the configured repository"
+        )
     end = end_date or datetime.now(timezone.utc).date()
     if end < BOOTSTRAP_START:
         raise ValueError("end date precedes the configured archive start")

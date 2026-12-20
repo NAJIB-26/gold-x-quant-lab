@@ -11,6 +11,7 @@ from scripts.update_market_archive import (
     _require_env,
     _twelve_data_collect,
     _twelve_data_rows,
+    update,
     _validate_rows,
 )
 
@@ -33,6 +34,21 @@ class _Ok:
 
 
 class MarketArchiveUpdateTests(unittest.TestCase):
+    def test_archive_access_failure_stops_before_provider_fetch(self):
+        config = {
+            "FRED_API_KEY": "fred-test",
+            "TWELVE_DATA_API_KEY": "twelve-test",
+            "ARCHIVE_STORE_GITHUB_TOKEN": "archive-test",
+            "ARCHIVE_STORE_GITHUB_REPO": "owner/archive",
+        }
+        with patch.dict(os.environ, config), patch(
+            "scripts.update_market_archive.archive_access_check",
+            return_value={"ok": False, "reason": "NO_REPO_ACCESS"},
+        ), patch("scripts.update_market_archive._fred_rows") as fetch:
+            with self.assertRaisesRegex(RuntimeError, "NO_REPO_ACCESS"):
+                update("update", end_date=date(2026, 12, 17))
+        fetch.assert_not_called()
+
     def test_new_rows_are_sorted_and_daily_dates_normalized(self):
         rows = _validate_rows(
             [

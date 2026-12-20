@@ -31,8 +31,10 @@ jobs:
       FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
       TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
       ARCHIVE_STORE_GITHUB_TOKEN: ${{ secrets.ARCHIVE_STORE_GITHUB_TOKEN || secrets.AUDIT_STORE_GITHUB_TOKEN }}
-      ARCHIVE_STORE_GITHUB_REPO: ${{ secrets.ARCHIVE_STORE_GITHUB_REPO || secrets.AUDIT_STORE_GITHUB_REPO || 'NAJIB-26/gold-x-quant-lab-audit' }}
-      ARCHIVE_STORE_GITHUB_BRANCH: ${{ secrets.ARCHIVE_STORE_GITHUB_BRANCH || secrets.AUDIT_STORE_GITHUB_BRANCH || 'main' }}
+      # Repository and branch are routing configuration, not secrets. Keep this
+      # workflow pointed at the verified private archive instead of stale overrides.
+      ARCHIVE_STORE_GITHUB_REPO: NAJIB-26/gold-x-quant-lab-audit
+      ARCHIVE_STORE_GITHUB_BRANCH: main
       ARCHIVE_STORE_MARKET_DATA_ROOT: verified-market-data
       ARCHIVE_MODE: ${{ github.event_name == 'schedule' && 'update' || inputs.mode }}
 
