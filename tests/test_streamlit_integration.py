@@ -100,12 +100,11 @@ class StreamlitDashboardIntegrationTests(unittest.TestCase):
         market_rows = app.dataframe[0].value.to_dict("records")
         self.assertEqual({"DFII10", "DGS10", "DGS2", "T10YIE"}, {row["FRED ID"] for row in market_rows})
         rows = app.dataframe[1].value.to_dict("records")
-        self.assertEqual(1, len(rows))
-        self.assertEqual("openrouter", rows[0]["المزود"])
-        self.assertEqual("auto", rows[0]["النموذج"])
-        self.assertEqual("مفقود", rows[0]["المفتاح"])
-        self.assertEqual("مفتاح المزود مفقود", rows[0]["حالة الفحص"])
-        self.assertIn("لا تُعرض قيمة المفتاح", rows[0]["السبب / الإجراء التالي"])
+        self.assertEqual(["groq", "gemini", "openrouter"], [row["المزود"] for row in rows])
+        for row in rows:
+            self.assertEqual("مفقود", row["المفتاح"])
+            self.assertIn("مفقود", row["حالة الفحص"])
+        self.assertIn("لا تُعرض قيمة المفتاح", rows[-1]["السبب / الإجراء التالي"])
         self.assertTrue(
             any("لا يتحقق من صلاحية المفتاح" in item.value for item in app.caption)
         )

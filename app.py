@@ -642,7 +642,7 @@ with right:
         missing_names = [name for name in required_names if not os.getenv(name)]
         if required_names:
             st.caption(
-                "LLM_PROVIDER_ORDER=" + os.getenv("LLM_PROVIDER_ORDER", "openrouter")
+                "LLM_PROVIDER_ORDER=" + (os.getenv("LLM_PROVIDER_ORDER") or "groq,gemini,openrouter")
                 + " reads: " + ", ".join(required_names)
                 + (". Missing or empty: " + ", ".join(missing_names) if missing_names else ".")
             )
