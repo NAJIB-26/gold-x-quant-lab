@@ -165,9 +165,9 @@ def _checkpoint_context(checkpoints: list[dict[str, Any]]) -> str:
             text = str(output)
         parts.append(
             f"CHECKPOINT {item.get('task_index')} ({item.get('agent')}):\n"
-            + text[:8000]
+            + text[:3500]
         )
-    return "\n\n".join(parts)[-24000:]
+    return "\n\n".join(parts)[-12000:]
 
 
 def _reference_experiment_context(input_root: Path, run_root: Path) -> str:
