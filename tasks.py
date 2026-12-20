@@ -140,17 +140,15 @@ BLOCKED/FAIL requires at least one blocking_reasons item. Do not describe unexec
 uncomputed metrics as completed results; code_or_artifact is one short sentence or an artifact path (under 200 characters, no code).
 Do not print Python source, tool transcripts, or a second JSON object in the final answer.
 
-Design and implement a research-only XGBoost experiment. Put preprocessing in a
-Pipeline. Use sequential non-overlapping test blocks, purge at least the target horizon
-before each test block, and an explicit embargo after each test block. Report fold-level
-results, calibration, turnover, and limitations. Report executable performance metrics
-separately for the 2008 and 2020 crisis periods when those periods exist in the supplied
-data, including the period date range, observations, return or loss, and drawdown. The
-orchestrator also runs the deterministic xau_usd_20d_momentum_reference backtest from
-backtest.py and stores crisis_2008.json and crisis_2020.json; never replace those files
-with prose or fabricate XGBoost metrics. Do not treat a date range alone as a performance
-metric. Do not tune on the final holdout. Do not claim execution or metrics without
-executable evidence.
+The orchestrator executes a deterministic reference experiment (xau_usd_20d_momentum_reference,
+backtest.py) and appends its code and computed 2008/2020 crisis reports to this task. You cannot
+run code. Your job: (1) describe that reference experiment as the executable experiment of this
+run (method, target, horizon, validation plan, limitations), (2) cite only the supplied computed
+metrics as evidence (status, period, observations, net/gross return, max drawdown, costs), and
+(3) list any XGBoost design as proposed future work, never as completed. If the supplied reports
+are BLOCKED or absent, return BLOCKED with a resource request. Set status=PASS only when both
+crisis reports are COMPUTED and you cite their numbers. Never invent metrics or claim execution.
+code_or_artifact must name the reference strategy and report paths.
 
 {SIGNAL_CONTRACT}
 This is a paper signal only and must never be presented as a final or live decision. Return the
@@ -162,7 +160,8 @@ JSON once, after all tool calls, and stop immediately after its closing brace.""
     t_audit = Task(
         description=f"""Proceed only if the preceding Quant Researcher payload passed deterministic
 schema validation and status=PASS. Otherwise return BLOCKED with a resource request. Audit the
-quant code and split logic with the audit tool. Reject shuffle=True,
+reference strategy code supplied by the orchestrator (pass it to the audit tool; for a rule with
+no fitted model, purge/embargo are not applicable and must be reported as such). Reject shuffle=True,
 unsafe train_test_split, preprocessing outside Pipeline, missing purge, missing embargo,
 future-feature use, and test-set tuning.
 
@@ -197,7 +196,7 @@ Never call it a final decision or live order.
         context=[t_audit, t_quant],
     )
     t_risk = Task(
-        description=f"""Only if TRADING_GATE is PASS, calculate maximum drawdown and stress losses from
+        description=f"""Only if TRADING_GATE is PASS, calculate maximum drawdown and stress losses (use the orchestrator-computed crisis reports) from
 actual results. Apply a 15% maximum drawdown limit unless another limit is supplied.
 If trading failed, return BLOCKED.
 

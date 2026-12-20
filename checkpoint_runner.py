@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from crewai import Crew, Process
 
+from backtest import REFERENCE_STRATEGY_CODE, run_crisis_backtest_reports
 from agent_contracts import validate_non_gate_agent_payload
 from data_gate import build_data_gate
 from gate_results import validate_gate_result
@@ -169,14 +170,39 @@ def _checkpoint_context(checkpoints: list[dict[str, Any]]) -> str:
     return "\n\n".join(parts)[-24000:]
 
 
-def _prepare_task(task: Any, checkpoints: list[dict[str, Any]]) -> Any:
+def _reference_experiment_context(input_root: Path, run_root: Path) -> str:
+    """Run the deterministic reference backtest and describe it for the agents.
+
+    LLM agents cannot execute code, so executable evidence comes from the orchestrator.
+    A missing or unusable price file yields BLOCKED reports, never synthetic numbers.
+    """
+    paths = run_crisis_backtest_reports(input_root / "XAU_USD.csv", run_root / "backtest")
+    reports = {}
+    for crisis in ("2008", "2020"):
+        try:
+            reports[crisis] = json.loads(paths[crisis].read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, KeyError):
+            reports[crisis] = {"status": "BLOCKED", "blocking_reason": "report unreadable"}
+    return (
+        "ORCHESTRATOR-COMPUTED REFERENCE EXPERIMENT (deterministic, executed by backtest.py; "
+        "cite these values, do not recompute or invent others). The XGBoost experiment is NOT "
+        "executed in this run; treat it only as proposed future work.\n"
+        "Strategy code:\n" + REFERENCE_STRATEGY_CODE + "\n"
+        "Report files: backtest/crisis_2008.json, backtest/crisis_2020.json\n"
+        + json.dumps(reports, ensure_ascii=False, sort_keys=True)
+    )
+
+
+def _prepare_task(task: Any, checkpoints: list[dict[str, Any]], extra_context: str = "") -> Any:
     """Clone a task and replace CrewAI task-context replay with checkpoint context."""
     prepared = copy.copy(task)
     prepared.context = []
     prior = _checkpoint_context(checkpoints)
+    if extra_context:
+        prepared.description = str(task.description) + "\n\n" + extra_context
     if prior:
         prepared.description = (
-            str(task.description)
+            str(prepared.description)
             + "\n\nThe following are validated outputs from completed prior stages. "
             + "Use them as evidence; do not repeat those stages:\n"
             + prior
@@ -273,7 +299,11 @@ def run_checkpointed_crew(
         _write_manifest(run_root, manifest)
         raw = ""
         try:
-            prepared_task = _prepare_task(tasks[index - 1], checkpoints)
+            reference = (
+                _reference_experiment_context(Path(fingerprint_root) / "input_data", run_root)
+                if index >= 3 else ""
+            )
+            prepared_task = _prepare_task(tasks[index - 1], checkpoints, reference)
             crew = Crew(
                 agents=[agents[agent_key]],
                 tasks=[prepared_task],

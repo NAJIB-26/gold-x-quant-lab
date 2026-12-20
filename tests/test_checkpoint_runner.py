@@ -310,3 +310,31 @@ class CheckpointRunnerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReferenceExperimentContextTests(unittest.TestCase):
+    def test_missing_prices_give_blocked_reports_not_invented_numbers(self):
+        import tempfile
+        from pathlib import Path
+        from checkpoint_runner import _reference_experiment_context
+        with tempfile.TemporaryDirectory() as tmp:
+            text = _reference_experiment_context(Path(tmp) / "none", Path(tmp) / "run")
+            self.assertIn("BLOCKED", text)
+            self.assertIn("NOT executed", text)
+            self.assertTrue((Path(tmp) / "run" / "backtest" / "crisis_2008.json").exists())
+
+    def test_computed_reports_are_embedded(self):
+        import tempfile
+        from pathlib import Path
+        import pandas as pd
+        import numpy as np
+        from checkpoint_runner import _reference_experiment_context
+        dates = pd.bdate_range("2007-06-01", "2021-01-31")
+        close = 1000 * np.exp(np.cumsum(np.random.default_rng(1).normal(0, 0.01, len(dates))))
+        with tempfile.TemporaryDirectory() as tmp:
+            inp = Path(tmp) / "in"
+            inp.mkdir()
+            pd.DataFrame({"datetime": dates, "close": close}).to_csv(inp / "XAU_USD.csv", index=False)
+            text = _reference_experiment_context(inp, Path(tmp) / "run")
+            self.assertIn('"status": "COMPUTED"', text)
+            self.assertIn("max_drawdown_pct", text)

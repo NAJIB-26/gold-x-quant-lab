@@ -23,6 +23,17 @@ CRISIS_WINDOWS = {
 }
 
 
+REFERENCE_STRATEGY_CODE = """\
+# xau_usd_20d_momentum_reference (executed by backtest.py, not by an LLM)
+momentum = close.pct_change(20)
+position = momentum.map(lambda v: 1.0 if v > 0 else (-1.0 if v < 0 else 0.0)).shift(1)  # no same-day look-ahead
+turnover = position.diff().abs()
+net_return = position * close.pct_change() - turnover * (7.0 / 10000.0)  # 7 bps per position change
+# No model is fitted and there is no train/test split, so purge=0 and embargo=0 are not applicable.
+# No shuffle, no preprocessing fit, no tuning on a holdout.
+"""
+
+
 @dataclass
 class CrisisBacktestReport:
     crisis: str
