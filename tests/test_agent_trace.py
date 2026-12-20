@@ -62,3 +62,12 @@ class DataEngineerTextTests(unittest.TestCase):
         record = normalize_agent_output("Data Engineer", "Loaded: FRED and XAU_USD datasets.")
         self.assertEqual(record["decision"], "DATA_GATE_COMPUTED")
         self.assertEqual(record["blocking_reasons"], [])
+
+
+class NotRunTests(unittest.TestCase):
+    def test_stages_after_a_stopped_run_are_not_run_not_failed(self):
+        from agent_trace import build_agent_trace
+        trace = build_agent_trace(["hypotheses text", "Loaded: x"], "r")
+        later = trace["agents"][2:]
+        self.assertTrue(all(item["decision"] == "NOT_RUN" for item in later))
+        self.assertTrue(all(not item["blocking_reasons"] for item in later))
