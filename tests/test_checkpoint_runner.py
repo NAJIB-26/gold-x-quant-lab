@@ -8,7 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from checkpoint_runner import AGENT_KEYS, input_fingerprint, latest_resumable_run, run_checkpointed_crew
+from checkpoint_runner import (
+    AGENT_KEYS, ResumeBlocked, _parse_structured_json, input_fingerprint,
+    latest_resumable_run, run_checkpointed_crew,
+)
 
 
 def _economist_payload():
@@ -99,6 +102,28 @@ class FakeCrew:
 
 
 class CheckpointRunnerTests(unittest.TestCase):
+    def test_quant_payload_is_recovered_from_one_valid_object_with_extra_text(self):
+        raw = 'Provider metadata: {"attempt":1}\n' + json.dumps(_quant_payload()) + "\nDone."
+        parsed = _parse_structured_json(raw, "quant")
+        self.assertEqual(_quant_payload(), parsed)
+
+    def test_auditor_gate_is_recovered_from_one_valid_object_with_extra_text(self):
+        payload = {
+            "schema_version": "1.0", "gate": "AUDIT_GATE", "status": "PASS",
+            "generated_at_utc": "2026-12-16T00:00:00Z", "run_id": "unit-audit",
+            "summary": "Audit passed.", "metrics": {}, "thresholds": {},
+            "evidence": [{"type": "code_reference", "description": "Audit rules checked."}],
+            "blocking_reasons": [], "resource_requests": [],
+        }
+        raw = "Audit complete:\n" + json.dumps(payload) + "\nEnd of report."
+        parsed = _parse_structured_json(raw, "auditor")
+        self.assertEqual(payload, parsed)
+
+    def test_multiple_schema_valid_objects_are_rejected_as_ambiguous(self):
+        raw = json.dumps(_quant_payload()) + "\n" + json.dumps(_quant_payload())
+        with self.assertRaisesRegex(ResumeBlocked, "multiple schema-valid JSON objects"):
+            _parse_structured_json(raw, "quant")
+
     def test_malformed_economist_output_is_rejected_before_data_engineer_runs(self):
         class MalformedEconomistCrew:
             calls = 0

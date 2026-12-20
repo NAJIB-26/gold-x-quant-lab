@@ -138,6 +138,7 @@ is not PASS, return a BLOCKED result without analysis. Return this exact shape:
 "resource_requests":[{{"resource":"...","reason":"...","required_for":"..."}}]}}.
 BLOCKED/FAIL requires at least one blocking_reasons item. Do not describe unexecuted code or
 uncomputed metrics as completed results; code_or_artifact is one short sentence or an artifact path (under 200 characters, no code).
+Do not print Python source, tool transcripts, or a second JSON object in the final answer.
 
 Design and implement a research-only XGBoost experiment. Put preprocessing in a
 Pipeline. Use sequential non-overlapping test blocks, purge at least the target horizon
@@ -152,7 +153,8 @@ metric. Do not tune on the final holdout. Do not claim execution or metrics with
 executable evidence.
 
 {SIGNAL_CONTRACT}
-This is a paper signal only and must never be presented as a final or live decision.""",
+This is a paper signal only and must never be presented as a final or live decision. Return the
+JSON once, after all tool calls, and stop immediately after its closing brace.""",
         expected_output="One exact quant_researcher agent_payload_v1 JSON object; code and computed metrics are explicitly distinguished.",
         agent=a["quant"],
         context=[t_econ, t_data],
@@ -165,7 +167,13 @@ unsafe train_test_split, preprocessing outside Pipeline, missing purge, missing 
 future-feature use, and test-set tuning.
 
 {JSON_RULES}{COMPACT_RULE}
-Set gate=\"AUDIT_GATE\". Include one metric per rule and code-reference evidence.
+Set gate=\"AUDIT_GATE\". Include one metric per rule and code-reference evidence. Return exactly
+this single JSON structure (use double quotes and no trailing commas):
+{{\"schema_version\":\"1.0\",\"gate\":\"AUDIT_GATE\",\"status\":\"PASS|FAIL|BLOCKED|NO_GO|GO_FOR_FURTHER_RESEARCH\",
+\"generated_at_utc\":\"ISO-8601 UTC timestamp\",\"run_id\":\"provided run id\",\"summary\":\"short finding\",
+\"metrics\":{{}},\"thresholds\":{{}},\"evidence\":[{{\"type\":\"code_reference\",\"description\":\"rule and finding\",
+\"path\":\"artifact path\",\"value\":null,\"sha256\":null}}],\"blocking_reasons\":[],\"resource_requests\":[]}}.
+Do not add an audit narrative, tool transcript, or another object before or after this object.
 """,
         expected_output="One valid AUDIT_GATE JSON object.",
         agent=a["auditor"],

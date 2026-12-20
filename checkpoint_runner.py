@@ -53,6 +53,46 @@ def _redact(value: Any) -> str:
     return re.sub(r"Bearer\s+\S+", "Bearer [REDACTED]", text, flags=re.IGNORECASE)
 
 
+def _candidate_validation_errors(agent_key: str, payload: dict[str, Any]) -> list[str]:
+    if agent_key in {"economist", "quant"}:
+        return validate_non_gate_agent_payload(agent_key, payload)
+    expected_gate = GATE_EXPECTATIONS.get(agent_key)
+    if expected_gate:
+        return validate_gate_result(payload, expected_gate=expected_gate)
+    return [f"no structured output contract is registered for {agent_key}"]
+
+
+def _parse_structured_json(raw: str, agent_key: str) -> dict[str, Any]:
+    """Parse one contract-valid object, tolerating wrappers but rejecting ambiguity."""
+    try:
+        payload = json.loads(raw.strip())
+    except json.JSONDecodeError as original_error:
+        decoder = json.JSONDecoder()
+        valid_candidates: list[dict[str, Any]] = []
+        for index, character in enumerate(raw):
+            if character != "{":
+                continue
+            try:
+                candidate, _ = decoder.raw_decode(raw[index:])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(candidate, dict) and not _candidate_validation_errors(agent_key, candidate):
+                valid_candidates.append(candidate)
+        if len(valid_candidates) == 1:
+            return valid_candidates[0]
+        if len(valid_candidates) > 1:
+            raise ResumeBlocked(
+                f"{agent_key}: output contained multiple schema-valid JSON objects"
+            ) from original_error
+        raise ResumeBlocked(
+            f"{agent_key}: output must contain one schema-valid JSON object; "
+            f"{original_error.msg}"
+        ) from original_error
+    if not isinstance(payload, dict):
+        raise ResumeBlocked(f"{agent_key}: output must be a JSON object")
+    return payload
+
+
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary: Path | None = None
@@ -249,12 +289,7 @@ def run_checkpointed_crew(
                 # longer block the run (nor can an LLM vouch for data that is not there).
                 parsed = build_data_gate(Path(fingerprint_root) / "input_data", run_id).to_dict()
             else:
-                try:
-                    parsed = json.loads(raw.strip())
-                except json.JSONDecodeError as exc:
-                    raise ResumeBlocked(
-                        f"{agent_key}: output must be exactly one JSON object; {exc.msg}"
-                    ) from exc
+                parsed = _parse_structured_json(raw, agent_key)
             if not isinstance(parsed, dict):
                 raise ResumeBlocked(f"{agent_key}: output must be a JSON object")
             if agent_key in {"economist", "quant"}:
