@@ -306,3 +306,10 @@ class LLMRouterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DefaultProviderOrderTests(unittest.TestCase):
+    def test_gemini_has_default_model_and_default_order(self):
+        import llm_router
+        self.assertEqual("groq,gemini,openrouter", llm_router.DEFAULT_PROVIDER_ORDER)
+        self.assertTrue(llm_router.PROVIDERS["gemini"].default_model)

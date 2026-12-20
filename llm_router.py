@@ -18,9 +18,14 @@ from crewai import BaseLLM
 from usage_budget import BudgetExceeded, load_current_usage_budget
 
 DEFAULT_OPENROUTER_MODEL = "auto"
+# "-latest" alias tracks the current free-tier Flash model without hard-coding a version.
+DEFAULT_GEMINI_MODEL = "gemini-flash-latest"
+# Groq serves tool-calling agents; Gemini covers JSON-only stages when Groq is
+# rate-limited; OpenRouter free models are the last resort.
+DEFAULT_PROVIDER_ORDER = "groq,gemini,openrouter"
 OPENROUTER_MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
 DEFAULT_MAX_TOOL_ROUNDS = 4
-DEFAULT_MAX_FREE_MODELS = 5
+DEFAULT_MAX_FREE_MODELS = 2  # each fallback model costs a request from a small daily free quota
 MAX_PROVIDER_RETRIES = 2
 MAX_RETRY_DELAY_SECONDS = 30
 MAX_SAFE_INPUT_CHARS = 8000
@@ -54,6 +59,7 @@ PROVIDERS = {
         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         "GEMINI_API_KEY",
         "MODEL_GEMINI",
+        default_model=DEFAULT_GEMINI_MODEL,
         supports_tools=False,
     ),
     "groq": Provider(
@@ -103,7 +109,7 @@ class ProviderFailure(RuntimeError):
 
 
 def _configured_providers() -> list[Provider]:
-    order = os.getenv("LLM_PROVIDER_ORDER", "openrouter")
+    order = os.getenv("LLM_PROVIDER_ORDER") or DEFAULT_PROVIDER_ORDER
     selected: list[Provider] = []
     for raw_name in order.split(","):
         name = raw_name.strip().lower()
@@ -143,7 +149,7 @@ def tool_capable_provider_names() -> list[str]:
 
 
 def tools_preflight() -> dict[str, Any]:
-    order = [item.strip().lower() for item in os.getenv("LLM_PROVIDER_ORDER", "openrouter").split(",") if item.strip()]
+    order = [item.strip().lower() for item in (os.getenv("LLM_PROVIDER_ORDER") or DEFAULT_PROVIDER_ORDER).split(",") if item.strip()]
     diagnostics: list[dict[str, Any]] = []
     seen: set[str] = set()
     for name in order:
@@ -294,7 +300,7 @@ def provider_requirement_names() -> list[str]:
     Used by the dashboard to explain *why* a provider is not configured
     (for example a missing MODEL_GROQ or a misspelled key name).
     """
-    order = os.getenv("LLM_PROVIDER_ORDER", "openrouter")
+    order = os.getenv("LLM_PROVIDER_ORDER") or DEFAULT_PROVIDER_ORDER
     names: list[str] = []
     for raw_name in order.split(","):
         provider = PROVIDERS.get(raw_name.strip().lower())

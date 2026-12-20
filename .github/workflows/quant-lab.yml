@@ -76,7 +76,7 @@ jobs:
 
       # Prefer Groq when its repository secret is configured; keep OpenRouter as fallback.
       # Gemini remains opt-in until its native thought-signature adapter is ready.
-      LLM_PROVIDER_ORDER: ${{ vars.LLM_PROVIDER_ORDER || 'groq,openrouter' }}
+      LLM_PROVIDER_ORDER: ${{ vars.LLM_PROVIDER_ORDER || 'groq,gemini,openrouter' }}
       LLM_DAILY_GROQ_BOOTSTRAP_TOKENS: ${{ vars.LLM_DAILY_GROQ_BOOTSTRAP_TOKENS }}
       LLM_DAILY_GROQ_BOOTSTRAP_REQUESTS: ${{ vars.LLM_DAILY_GROQ_BOOTSTRAP_REQUESTS }}
       LLM_DAILY_GROQ_TOKEN_CAP: ${{ vars.LLM_DAILY_GROQ_TOKEN_CAP }}
