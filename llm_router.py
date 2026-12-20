@@ -533,6 +533,10 @@ class FallbackLLM(BaseLLM):
                 "temperature": self.temperature,
                 "max_tokens": min(configured_output_tokens, provider_output_limit),
             }
+            if provider.name == "groq" and "gpt-oss" in (model or "").lower():
+                # gpt-oss spends max_tokens on hidden reasoning first; at the ~900-token Groq
+                # cap that leaves a truncated JSON reply. Low effort keeps room for the answer.
+                payload["reasoning_effort"] = os.getenv("GROQ_REASONING_EFFORT", "low")
             if tools:
                 payload["tools"] = tools
                 if tool_choice is not None and round_number == 0:
