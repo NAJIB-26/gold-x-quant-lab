@@ -122,7 +122,7 @@ def _failed_agent_records(trace: dict | None) -> list[dict]:
     failures: list[dict] = []
     for item in (trace or {}).get("agents", []):
         blockers = [str(reason) for reason in (item.get("blocking_reasons") or [])]
-        if item.get("decision") in {"HYPOTHESIS_REGISTER", "DATA_GATE_COMPUTED"} and not blockers:
+        if item.get("decision") in {"HYPOTHESIS_REGISTER", "DATA_GATE_COMPUTED", "NOT_RUN"} and not blockers:
             continue
         if item.get("summary") == "No output was returned." and item.get("decision") == "UNSTRUCTURED_OUTPUT":
             continue
@@ -818,6 +818,10 @@ if start_run or resume_run:
                 if failure_reason:
                     with st.expander("Failure details (credentials redacted)", expanded=True):
                         st.code(_redact_text(failure_reason), language="text")
+                        excerpt = runner_result.get("failure_raw_excerpt")
+                        if excerpt:
+                            st.caption("Start of the model's reply (for diagnosis):")
+                            st.code(_redact_text(excerpt), language="text")
             elif failed_agents:
                 st.warning(f"Run archived as DEGRADED: {len(failed_agents)} agent(s) failed the output contract.")
             else:

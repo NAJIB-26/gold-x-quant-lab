@@ -271,6 +271,7 @@ def run_checkpointed_crew(
             "input_fingerprint": input_fingerprint(fingerprint_root),
         })
         _write_manifest(run_root, manifest)
+        raw = ""
         try:
             prepared_task = _prepare_task(tasks[index - 1], checkpoints)
             crew = Crew(
@@ -388,6 +389,8 @@ def run_checkpointed_crew(
                 "status": "FAILED",
                 "generated_at_utc": _now(),
                 "error": _redact(exc),
+                # Evidence for diagnosis: the start of what the model actually replied.
+                "raw_output_excerpt": _redact(raw)[:1500],
             }
             _write_json(_checkpoint_path(run_root, index, agent_key), failure)
             manifest.update({
@@ -417,6 +420,7 @@ def run_checkpointed_crew(
                 "failed_agent": manifest["failed_agent"],
                 "failed_stage": index,
                 "failure_reason": failure["error"],
+                "failure_raw_excerpt": failure["raw_output_excerpt"],
             }
 
     return {

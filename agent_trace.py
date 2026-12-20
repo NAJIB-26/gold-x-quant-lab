@@ -116,6 +116,25 @@ def _record(agent: str, raw: str, index: int) -> dict[str, Any]:
     }
 
 
+def _not_run_record(agent: str, index: int) -> dict[str, Any]:
+    return {
+        "agent": agent,
+        "stage": index + 1,
+        "summary": "Not run: an earlier stage stopped the workflow.",
+        "evidence": [],
+        "decision": "NOT_RUN",
+        "certainty": "blocked",
+        "tools_used": [],
+        "data_gaps": [],
+        "blocking_reasons": [],
+        "metrics": {},
+        "handoff_to": NEXT_AGENT[agent],
+        "next_step": "Resume the run after the failed stage is fixed.",
+        "experimental_signal": None,
+        "signal_extraction": {},
+    }
+
+
 def build_agent_trace(
     raw_outputs: list[str],
     run_id: str,
@@ -123,8 +142,11 @@ def build_agent_trace(
 ) -> dict[str, Any]:
     records = []
     for index, agent in enumerate(AGENT_ORDER):
-        raw = raw_outputs[index] if index < len(raw_outputs) else ""
-        records.append(_record(agent, raw, index))
+        if index >= len(raw_outputs):
+            # Never reached because an earlier stage stopped the run: not a failure of this agent.
+            records.append(_not_run_record(agent, index))
+            continue
+        records.append(_record(agent, raw_outputs[index], index))
     return {
         "trace_schema_version": "agent_trace_v1",
         "run_id": run_id,
