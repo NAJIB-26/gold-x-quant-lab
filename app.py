@@ -29,7 +29,7 @@ from runtime_config import llm_configuration_snapshot, load_runtime_secrets, sec
 from tasks import build_tasks
 from tools.manual_data import DATASET_SPECS, save_manual_csv, user_manifest
 
-APP_REVISION = "archive-first-agent-contracts-v1"
+APP_REVISION = "archive-hydration-and-economist-v2"
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -228,12 +228,21 @@ def _render_market_dashboard() -> None:
         _render_market_dashboard_content()
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
-def _hydrate_market_archive_cache() -> dict[str, object]:
-    """Cache verified archive CSVs locally for chart rendering, at most hourly."""
-    if not market_archive_status()["configured"]:
-        return {"status": "NOT_CONFIGURED", "loaded": []}
+@st.cache_data(ttl=300, show_spinner=False)
+def _read_verified_market_series_cached(
+    series_id: str, repository: str, branch: str, root: str
+) -> tuple[bytes, dict[str, object]]:
+    """Cache archive bytes, not filesystem side effects; routing config is part of the cache key."""
     from audit_store import read_verified_market_series
+
+    return read_verified_market_series(series_id)
+
+
+def _hydrate_market_archive_cache() -> dict[str, object]:
+    """Materialize cached verified archive bytes locally on every app rerun."""
+    archive_config = market_archive_status()
+    if not archive_config["configured"]:
+        return {"status": "NOT_CONFIGURED", "loaded": []}
 
     input_dir = Path(os.getenv("ARTIFACT_INPUT_DIR", str(ARTIFACTS_ROOT / "input_data")))
     input_dir.mkdir(parents=True, exist_ok=True)
@@ -248,7 +257,12 @@ def _hydrate_market_archive_cache() -> dict[str, object]:
     errors: list[str] = []
     for series_id, filename in datasets:
         try:
-            content, manifest = read_verified_market_series(series_id)
+            content, manifest = _read_verified_market_series_cached(
+                series_id,
+                str(archive_config.get("repository") or ""),
+                str(archive_config.get("branch") or ""),
+                str(archive_config.get("root") or ""),
+            )
             local_path = input_dir / filename
             manifest_path = local_path.with_suffix(".manifest.json")
             local_hash = hashlib.sha256(local_path.read_bytes()).hexdigest() if local_path.is_file() else None
@@ -258,6 +272,8 @@ def _hydrate_market_archive_cache() -> dict[str, object]:
                 json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
             )
             loaded.append(series_id)
+        except AuditStoreError as exc:
+            errors.append(f"{series_id}:{exc}")
         except Exception as exc:
             errors.append(f"{series_id}:{exc.__class__.__name__}")
     return {"status": "FAILED" if errors else "READY", "loaded": loaded, "errors": errors}
@@ -273,7 +289,12 @@ def _render_market_dashboard_content() -> None:
         "البيانات البحثية قد تكون متأخرة وليست سعرًا تنفيذيًا أو إشارة تداول."
     )
     if archive_cache.get("status") == "FAILED":
-        st.info("تعذر تحديث نسخة العرض المحلية من الأرشيف الخاص؛ سيُعرض الملف المحلي إن توفر، ولن تُستخدم قيم بديلة.")
+        errors = archive_cache.get("errors", [])
+        diagnostic = "؛ ".join(str(item) for item in errors[:5]) if isinstance(errors, list) else ""
+        st.info(
+            "تعذر تحديث نسخة العرض المحلية من الأرشيف الخاص؛ سيُعرض الملف المحلي إن توفر، ولن تُستخدم قيم بديلة."
+            + (f"\n\nتشخيص آمن: {diagnostic}" if diagnostic else "")
+        )
     gold = _latest_observation(input_dir / "XAU_USD.csv", "datetime", "close")
     if gold:
         with st.container(border=True):
@@ -308,7 +329,10 @@ def _render_market_dashboard_content() -> None:
         series_id for series_id, item in macro_observations.items() if item is None
     ]
     if missing:
-        st.info("لم تتوفر بعد بعض الملفات التي جلبها الوكلاء: " + ", ".join(missing) + ". ستظهر بعد نجاح جلب البيانات وحفظها.")
+        st.info(
+            "لا تتوفر محليًا الآن ملفات السلاسل التالية: " + ", ".join(missing)
+            + ". ستظهر بعد نجاح قراءة الأرشيف أو جلب البيانات وحفظها."
+        )
 
     st.markdown("#### الرسوم التاريخية التفاعلية لمؤشرات FRED")
     st.caption("المخططات قابلة للتكبير والتحريك. استخدم شريط النطاق أسفل المخطط للتنقل بين الفترات.")
@@ -506,6 +530,11 @@ secret_names = load_streamlit_secrets()
 os.environ.setdefault("AUDIT_STORE_GITHUB_REPO", "NAJIB-26/gold-x-quant-lab-audit")
 os.environ.setdefault("MARKET_DATA_ARCHIVE_MODE", "verified_archive")
 load_runtime_secrets()
+# The archive repository, branch, and root are routing configuration, not secrets.
+# Keep the dashboard reader aligned with the verified archive updater workflow.
+os.environ["ARCHIVE_STORE_GITHUB_REPO"] = "NAJIB-26/gold-x-quant-lab-audit"
+os.environ["ARCHIVE_STORE_GITHUB_BRANCH"] = "main"
+os.environ["ARCHIVE_STORE_MARKET_DATA_ROOT"] = "verified-market-data"
 
 st.title("Gold X Quant Lab")
 st.caption("Institutional-style, research-only XAU/USD quant workflow")

@@ -62,16 +62,22 @@ def build_tasks(a: dict, memory_context: list[dict] | None = None):
     end_date = date.today().isoformat()
     t_econ = Task(
         description=f"""{NON_GATE_JSON_RULES}
-Propose 3-5 falsifiable macroeconomic hypotheses for XAU/USD using rates,
+Propose 1-3 falsifiable, provisional macroeconomic hypotheses for XAU/USD using rates,
 inflation, real yields, and the yield curve. Define each target, horizon, expected sign,
-and failure condition. Request missing resources explicitly. Return this exact shape:
+and failure condition. You run before the Data Engineer, so the five datasets may not yet
+be materialized. Do not treat that ordering as proof of a data failure or make empirical
+claims; frame hypotheses as priors to test after the DATA_GATE. A PASS means the hypothesis
+register is valid, not that market data were loaded. If no responsible hypothesis can be
+formed, use BLOCKED with a blocking reason and an empty hypotheses list; the Data Engineer
+must still run next. Request missing resources explicitly. Return this exact shape:
 {{"schema_version":"agent_payload_v1","agent":"economist","status":"PASS|BLOCKED|FAIL",
 "summary":"...","hypotheses":[{{"id":"H1","target":"...","horizon":"...",
 "expected_sign":"positive|negative|mixed|nonlinear|unknown","failure_condition":"..."}}],
 "metrics":{{}},"evidence":[{{"type":"dataset|tool_result|file|metric|assumption",
 "description":"...","path":null,"value":null}}],"blocking_reasons":[],
 "resource_requests":[{{"resource":"...","reason":"...","required_for":"..."}}]}}.
-Use 1-5 hypotheses. BLOCKED/FAIL requires at least one blocking_reasons item.
+For PASS, include at least one hypothesis (at most 3). BLOCKED/FAIL requires at least
+one blocking_reasons item; only those statuses may have an empty hypotheses list.
 Keep the whole JSON under 350 words (the provider truncates long replies, which fails
 validation): 3 hypotheses at most, each text field under 20 words, summary under 30 words,
 at most 2 evidence items, no Markdown, no line breaks inside strings.

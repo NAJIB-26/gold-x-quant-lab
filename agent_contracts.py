@@ -36,7 +36,7 @@ class EconomistPayload(StrictModel):
     agent: Literal["economist"]
     status: Literal["PASS", "BLOCKED", "FAIL"]
     summary: str = Field(min_length=1)
-    hypotheses: list[Hypothesis] = Field(min_length=1, max_length=5)
+    hypotheses: list[Hypothesis] = Field(max_length=5)
     metrics: dict[str, Any]
     evidence: list[EvidenceItem]
     blocking_reasons: list[str]
@@ -44,6 +44,8 @@ class EconomistPayload(StrictModel):
 
     @model_validator(mode="after")
     def blocked_needs_reason(self):
+        if self.status == "PASS" and not self.hypotheses:
+            raise ValueError("PASS requires at least one hypothesis")
         if self.status in {"BLOCKED", "FAIL"} and not self.blocking_reasons:
             raise ValueError("BLOCKED/FAIL requires blocking_reasons")
         return self
