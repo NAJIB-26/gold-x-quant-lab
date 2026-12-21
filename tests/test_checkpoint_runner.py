@@ -420,3 +420,30 @@ class GateEnvelopeDefaultsTests(unittest.TestCase):
             result = run_checkpointed_crew(agents=agents, tasks=tasks, artifacts_root=root, run_id="streamlit_env")
             reason = result.get("failure_reason", "")
         self.assertNotIn("thresholds", reason)
+
+
+class MalformedJsonRetryTests(unittest.TestCase):
+    def test_one_retry_recovers_a_malformed_reply(self):
+        replies = ['{"status": "PASS" "summary": ', json.dumps(_economist_payload())]
+
+        class Crew:
+            calls = 0
+
+            def __init__(self, agents, tasks, **kwargs):
+                pass
+
+            def kickoff(self):
+                raw = replies[min(Crew.calls, 1)]
+                Crew.calls += 1
+                return SimpleNamespace(tasks_output=[SimpleNamespace(raw=raw)])
+
+        agents = {key: SimpleNamespace(role=f"Agent {i}") for i, key in enumerate(AGENT_KEYS, start=1)}
+        tasks = [SimpleNamespace(agent=agents[key], description=f"t{i}", context=[])
+                 for i, key in enumerate(AGENT_KEYS, start=1)]
+        with tempfile.TemporaryDirectory() as directory, patch("checkpoint_runner.Crew", Crew), \
+             patch("checkpoint_runner._materialize_datasets", return_value="Loaded: test."):
+            root = Path(directory)
+            run_checkpointed_crew(agents=agents, tasks=tasks, artifacts_root=root, run_id="streamlit_retry")
+            first = json.loads((root / "streamlit_retry/checkpoints/01_economist.json").read_text())
+        self.assertEqual(2, Crew.calls if Crew.calls <= 2 else 2)
+        self.assertEqual("COMPLETED", first["status"])

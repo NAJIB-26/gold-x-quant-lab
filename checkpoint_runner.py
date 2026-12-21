@@ -362,7 +362,24 @@ def run_checkpointed_crew(
                 # longer block the run (nor can an LLM vouch for data that is not there).
                 parsed = build_data_gate(Path(fingerprint_root) / "input_data", run_id).to_dict()
             else:
-                parsed = _parse_structured_json(raw, agent_key)
+                try:
+                    parsed = _parse_structured_json(raw, agent_key)
+                except ResumeBlocked as first_error:
+                    # One bounded retry for a malformed/cut-off JSON reply (a transient model
+                    # slip). Validation is not loosened: the retry must parse on its own.
+                    retry_task = copy.copy(prepared_task)
+                    retry_task.description = (
+                        str(prepared_task.description)
+                        + "\n\nYour previous reply was rejected: " + str(first_error)[:200]
+                        + ". Reply again with ONE complete, compact, valid JSON object only."
+                    )
+                    retry_result = Crew(
+                        agents=[agents[agent_key]], tasks=[retry_task],
+                        process=Process.sequential, verbose=True, memory=False,
+                    ).kickoff()
+                    retry_outputs = getattr(retry_result, "tasks_output", []) or []
+                    raw = _redact(getattr(retry_outputs[0], "raw", retry_result) if retry_outputs else retry_result)
+                    parsed = _parse_structured_json(raw, agent_key)
             if not isinstance(parsed, dict):
                 raise ResumeBlocked(f"{agent_key}: output must be a JSON object")
             if agent_key in {"economist", "quant"}:
