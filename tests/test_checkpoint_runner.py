@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from datetime import date, timedelta
@@ -102,6 +103,16 @@ class FakeCrew:
 
 
 class CheckpointRunnerTests(unittest.TestCase):
+    def setUp(self):
+        # The Data Engineer stage calls the data tools directly; never hit the network in tests.
+        patcher = patch("checkpoint_runner._materialize_datasets", return_value="Loaded: test.")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # These tests drive the Data Engineer through the (fake) LLM path.
+        env = patch.dict(os.environ, {"DATA_ENGINEER_USE_LLM": "true"})
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_quant_payload_is_recovered_from_one_valid_object_with_extra_text(self):
         raw = 'Provider metadata: {"attempt":1}\n' + json.dumps(_quant_payload()) + "\nDone."
         parsed = _parse_structured_json(raw, "quant")
@@ -338,3 +349,36 @@ class ReferenceExperimentContextTests(unittest.TestCase):
             text = _reference_experiment_context(inp, Path(tmp) / "run")
             self.assertIn('"status": "COMPUTED"', text)
             self.assertIn("max_drawdown_pct", text)
+
+
+class MaterializeDatasetsTests(unittest.TestCase):
+    def test_tool_errors_are_reported_not_swallowed(self):
+        from checkpoint_runner import _materialize_datasets
+        with patch("tools.data_tools.fetch_fred_series.func", side_effect=RuntimeError("x")), \
+             patch("tools.data_tools.fetch_twelve_data_time_series.func", return_value="ok"):
+            note = _materialize_datasets()
+        self.assertIn("Loaded: XAU_USD.", note)
+        self.assertIn("DFII10: RuntimeError", note)
+
+
+class DataEngineerWithoutLlmTests(unittest.TestCase):
+    def test_default_data_engineer_stage_makes_no_llm_call(self):
+        agent_roles = []
+
+        class RecordingCrew:
+            def __init__(self, agents, tasks, **kwargs):
+                self.agent = agents[0]
+
+            def kickoff(self):
+                agent_roles.append(self.agent.role)
+                raise RuntimeError("stop after the data stage")
+
+        agents = {key: SimpleNamespace(role=f"Agent {index}") for index, key in enumerate(AGENT_KEYS, start=1)}
+        tasks = [SimpleNamespace(agent=agents[key], description=f"task {index}", context=[])
+                 for index, key in enumerate(AGENT_KEYS, start=1)]
+        with tempfile.TemporaryDirectory() as directory, \
+             patch("checkpoint_runner.Crew", RecordingCrew), \
+             patch("checkpoint_runner._materialize_datasets", return_value="Loaded: test."), \
+             patch.dict(os.environ, {"DATA_ENGINEER_USE_LLM": ""}):
+            run_checkpointed_crew(agents=agents, tasks=tasks, artifacts_root=Path(directory), run_id="streamlit_nollm")
+        self.assertEqual(["Agent 1"], agent_roles)

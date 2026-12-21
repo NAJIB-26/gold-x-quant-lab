@@ -193,6 +193,35 @@ def _reference_experiment_context(input_root: Path, run_root: Path) -> str:
     )
 
 
+def _materialize_datasets() -> str:
+    """Load the five required datasets with the data tools directly (no LLM, no tokens).
+
+    The Data Engineer used to spend ~35k Groq input tokens only to call these tools in a
+    fixed order. The gate is computed from the saved files, so errors here simply surface
+    as a BLOCKED DATA_GATE through the missing/stale datasets.
+    """
+    from datetime import date as _date
+    from tools.data_tools import fetch_fred_series, fetch_twelve_data_time_series
+
+    start, end = "2008-01-01", _date.today().isoformat()
+    loaded, errors = [], []
+    for series_id in ("DFII10", "DGS10", "DGS2", "T10YIE"):
+        try:
+            fetch_fred_series.func(series_id=series_id, start_date=start, end_date=end)
+            loaded.append(series_id)
+        except Exception as exc:  # noqa: BLE001 - reported, never swallowed silently
+            errors.append(f"{series_id}: {type(exc).__name__}")
+    try:
+        fetch_twelve_data_time_series.func(
+            symbol="XAU/USD", interval="1day", start_date=start, end_date=end
+        )
+        loaded.append("XAU_USD")
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"XAU_USD: {type(exc).__name__}")
+    note = "Loaded: " + ", ".join(loaded) + "."
+    return note + (" Tool errors: " + "; ".join(errors) + "." if errors else "")
+
+
 def _prepare_task(task: Any, checkpoints: list[dict[str, Any]], extra_context: str = "") -> Any:
     """Clone a task and replace CrewAI task-context replay with checkpoint context."""
     prepared = copy.copy(task)
@@ -311,9 +340,12 @@ def run_checkpointed_crew(
                 verbose=True,
                 memory=False,
             )
-            result = crew.kickoff()
-            outputs = getattr(result, "tasks_output", []) or []
-            raw = _redact(getattr(outputs[0], "raw", result) if outputs else result)
+            if agent_key == "data_engineer" and os.getenv("DATA_ENGINEER_USE_LLM") != "true":
+                raw = _redact(_materialize_datasets())
+            else:
+                result = crew.kickoff()
+                outputs = getattr(result, "tasks_output", []) or []
+                raw = _redact(getattr(outputs[0], "raw", result) if outputs else result)
             if agent_key == "data_engineer":
                 # The agent's job is to call the data tools. The gate itself is computed from
                 # the materialized datasets, so a truncated or malformed LLM JSON reply can no
