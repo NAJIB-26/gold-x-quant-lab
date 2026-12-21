@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from crewai import Crew, Process
 
+from gate_results import calculate_cio_decision
 from backtest import REFERENCE_STRATEGY_CODE, run_crisis_backtest_reports
 from agent_contracts import validate_non_gate_agent_payload
 from data_gate import build_data_gate
@@ -193,6 +194,39 @@ def _reference_experiment_context(input_root: Path, run_root: Path) -> str:
     )
 
 
+def _drop_placeholder_evidence(items: list[Any]) -> list[Any]:
+    return [i for i in items if isinstance(i, dict) and (i.get("type") or i.get("description"))]
+
+
+def _materialize_datasets() -> str:
+    """Load the five required datasets with the data tools directly (no LLM, no tokens).
+
+    The Data Engineer used to spend ~35k Groq input tokens only to call these tools in a
+    fixed order. The gate is computed from the saved files, so errors here simply surface
+    as a BLOCKED DATA_GATE through the missing/stale datasets.
+    """
+    from datetime import date as _date
+    from tools.data_tools import fetch_fred_series, fetch_twelve_data_time_series
+
+    start, end = "2008-01-01", _date.today().isoformat()
+    loaded, errors = [], []
+    for series_id in ("DFII10", "DGS10", "DGS2", "T10YIE"):
+        try:
+            fetch_fred_series.func(series_id=series_id, start_date=start, end_date=end)
+            loaded.append(series_id)
+        except Exception as exc:  # noqa: BLE001 - reported, never swallowed silently
+            errors.append(f"{series_id}: {type(exc).__name__}")
+    try:
+        fetch_twelve_data_time_series.func(
+            symbol="XAU/USD", interval="1day", start_date=start, end_date=end
+        )
+        loaded.append("XAU_USD")
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"XAU_USD: {type(exc).__name__}")
+    note = "Loaded: " + ", ".join(loaded) + "."
+    return note + (" Tool errors: " + "; ".join(errors) + "." if errors else "")
+
+
 def _prepare_task(task: Any, checkpoints: list[dict[str, Any]], extra_context: str = "") -> Any:
     """Clone a task and replace CrewAI task-context replay with checkpoint context."""
     prepared = copy.copy(task)
@@ -311,16 +345,45 @@ def run_checkpointed_crew(
                 verbose=True,
                 memory=False,
             )
-            result = crew.kickoff()
-            outputs = getattr(result, "tasks_output", []) or []
-            raw = _redact(getattr(outputs[0], "raw", result) if outputs else result)
+            if agent_key == "cio" and os.getenv("CIO_USE_LLM") != "true":
+                # The final decision is computed from the gate files, never from prose, so
+                # the stage needs no model call (and no tokens). CIO_USE_LLM=true restores it.
+                gates = {
+                    str(item["output"].get("gate")): item["output"]
+                    for item in checkpoints
+                    if isinstance(item.get("output"), dict) and item["output"].get("gate")
+                }
+                raw = json.dumps(calculate_cio_decision(gates).to_dict(), ensure_ascii=False)
+            elif agent_key == "data_engineer" and os.getenv("DATA_ENGINEER_USE_LLM") != "true":
+                raw = _redact(_materialize_datasets())
+            else:
+                result = crew.kickoff()
+                outputs = getattr(result, "tasks_output", []) or []
+                raw = _redact(getattr(outputs[0], "raw", result) if outputs else result)
             if agent_key == "data_engineer":
                 # The agent's job is to call the data tools. The gate itself is computed from
                 # the materialized datasets, so a truncated or malformed LLM JSON reply can no
                 # longer block the run (nor can an LLM vouch for data that is not there).
                 parsed = build_data_gate(Path(fingerprint_root) / "input_data", run_id).to_dict()
             else:
-                parsed = _parse_structured_json(raw, agent_key)
+                try:
+                    parsed = _parse_structured_json(raw, agent_key)
+                except ResumeBlocked as first_error:
+                    # One bounded retry for a malformed/cut-off JSON reply (a transient model
+                    # slip). Validation is not loosened: the retry must parse on its own.
+                    retry_task = copy.copy(prepared_task)
+                    retry_task.description = (
+                        str(prepared_task.description)
+                        + "\n\nYour previous reply was rejected: " + str(first_error)[:200]
+                        + ". Reply again with ONE complete, compact, valid JSON object only."
+                    )
+                    retry_result = Crew(
+                        agents=[agents[agent_key]], tasks=[retry_task],
+                        process=Process.sequential, verbose=True, memory=False,
+                    ).kickoff()
+                    retry_outputs = getattr(retry_result, "tasks_output", []) or []
+                    raw = _redact(getattr(retry_outputs[0], "raw", retry_result) if retry_outputs else retry_result)
+                    parsed = _parse_structured_json(raw, agent_key)
             if not isinstance(parsed, dict):
                 raise ResumeBlocked(f"{agent_key}: output must be a JSON object")
             if agent_key in {"economist", "quant"}:
@@ -334,6 +397,20 @@ def run_checkpointed_crew(
             if expected_gate:
                 # The orchestrator, not the LLM, owns the authoritative run id.
                 parsed["run_id"] = run_id
+                # Envelope boilerplate is orchestrator-owned: an omitted empty container or
+                # constant carries no claim, so default it instead of failing the stage.
+                # status, summary and evidence are never defaulted.
+                if isinstance(parsed.get("evidence"), list):
+                    # Drop placeholder items that name neither a type nor a description; they
+                    # assert nothing. Items with content but a wrong shape still fail validation,
+                    # and a PASS still needs real evidence.
+                    parsed["evidence"] = _drop_placeholder_evidence(parsed["evidence"])
+                parsed.setdefault("schema_version", "1.0")
+                parsed.setdefault("gate", expected_gate)
+                parsed.setdefault("generated_at_utc", _now())
+                for key, empty in (("metrics", {}), ("thresholds", {}), ("blocking_reasons", []),
+                                   ("resource_requests", [])):
+                    parsed.setdefault(key, empty)
                 validation_errors = validate_gate_result(
                     parsed or {}, expected_gate=expected_gate
                 )
