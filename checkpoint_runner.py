@@ -366,6 +366,15 @@ def run_checkpointed_crew(
             if expected_gate:
                 # The orchestrator, not the LLM, owns the authoritative run id.
                 parsed["run_id"] = run_id
+                # Envelope boilerplate is orchestrator-owned: an omitted empty container or
+                # constant carries no claim, so default it instead of failing the stage.
+                # status, summary and evidence are never defaulted.
+                parsed.setdefault("schema_version", "1.0")
+                parsed.setdefault("gate", expected_gate)
+                parsed.setdefault("generated_at_utc", _now())
+                for key, empty in (("metrics", {}), ("thresholds", {}), ("blocking_reasons", []),
+                                   ("resource_requests", [])):
+                    parsed.setdefault(key, empty)
                 validation_errors = validate_gate_result(
                     parsed or {}, expected_gate=expected_gate
                 )

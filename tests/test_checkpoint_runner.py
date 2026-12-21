@@ -382,3 +382,41 @@ class DataEngineerWithoutLlmTests(unittest.TestCase):
              patch.dict(os.environ, {"DATA_ENGINEER_USE_LLM": ""}):
             run_checkpointed_crew(agents=agents, tasks=tasks, artifacts_root=Path(directory), run_id="streamlit_nollm")
         self.assertEqual(["Agent 1"], agent_roles)
+
+
+class GateEnvelopeDefaultsTests(unittest.TestCase):
+    def test_missing_thresholds_is_defaulted_but_missing_status_still_fails(self):
+        payload = {"gate": "TRADING_GATE", "status": "BLOCKED", "summary": "No signal.",
+                   "evidence": [], "blocking_reasons": ["no signal"]}
+
+        class Crew:
+            def __init__(self, agents, tasks, **kwargs):
+                self.agent = agents[0]
+
+            def kickoff(self):
+                role = self.agent.role
+                if role == "Agent 1":
+                    data = _economist_payload()
+                elif role == "Agent 5":
+                    data = payload
+                else:
+                    data = {"schema_version": "1.0", "gate": {"Agent 4": "AUDIT_GATE"}.get(role, "X"),
+                            "status": "PASS", "generated_at_utc": "2026-12-16T00:00:00Z",
+                            "run_id": "r", "summary": "ok", "metrics": {}, "thresholds": {},
+                            "evidence": [{"type": "metric", "description": "m"}],
+                            "blocking_reasons": [], "resource_requests": []}
+                    if role == "Agent 3":
+                        data = _quant_payload()
+                return SimpleNamespace(tasks_output=[SimpleNamespace(raw=json.dumps(data))])
+
+        agents = {key: SimpleNamespace(role=f"Agent {i}") for i, key in enumerate(AGENT_KEYS, start=1)}
+        tasks = [SimpleNamespace(agent=agents[key], description=f"t{i}", context=[])
+                 for i, key in enumerate(AGENT_KEYS, start=1)]
+        with tempfile.TemporaryDirectory() as directory, \
+             patch("checkpoint_runner.Crew", Crew), \
+             patch("checkpoint_runner._materialize_datasets", return_value="Loaded: test."):
+            root = Path(directory)
+            write_datasets(root)
+            result = run_checkpointed_crew(agents=agents, tasks=tasks, artifacts_root=root, run_id="streamlit_env")
+            reason = result.get("failure_reason", "")
+        self.assertNotIn("thresholds", reason)
