@@ -313,3 +313,16 @@ class DefaultProviderOrderTests(unittest.TestCase):
         import llm_router
         self.assertEqual("groq,gemini,openrouter", llm_router.DEFAULT_PROVIDER_ORDER)
         self.assertTrue(llm_router.PROVIDERS["gemini"].default_model)
+
+
+class GroqReasoningEffortTests(unittest.TestCase):
+    def test_gpt_oss_gets_low_reasoning_effort_other_models_do_not(self):
+        for model, expected in (("openai/gpt-oss-20b", "low"), ("llama-3.3-70b-versatile", None)):
+            with patch.dict(os.environ, {
+                "LLM_PROVIDER_ORDER": "groq", "GROQ_API_KEY": "k", "MODEL_GROQ": model,
+            }, clear=False):
+                response = FakeResponse(200, {"id": "x", "model": model, "choices": [{
+                    "message": {"role": "assistant", "content": "{}"}}]})
+                with patch("llm_router.requests.post", return_value=response) as post:
+                    FallbackLLM(timeout=10).call("hi")
+                self.assertEqual(expected, post.call_args.kwargs["json"].get("reasoning_effort"))
