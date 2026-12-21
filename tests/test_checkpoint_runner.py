@@ -226,7 +226,7 @@ class CheckpointRunnerTests(unittest.TestCase):
                 resume_run_id="streamlit_test_run",
             )
             self.assertEqual("COMPLETED", second["status"])
-            self.assertEqual(9, FakeCrew.calls)
+            self.assertEqual(8, FakeCrew.calls)  # the CIO stage is computed in code
             manifest = json.loads((root / "streamlit_test_run/run_manifest.json").read_text())
             self.assertEqual(8, manifest["last_successful_task"])
             self.assertFalse(manifest["resume_allowed"])

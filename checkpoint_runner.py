@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from crewai import Crew, Process
 
+from gate_results import calculate_cio_decision
 from backtest import REFERENCE_STRATEGY_CODE, run_crisis_backtest_reports
 from agent_contracts import validate_non_gate_agent_payload
 from data_gate import build_data_gate
@@ -340,7 +341,16 @@ def run_checkpointed_crew(
                 verbose=True,
                 memory=False,
             )
-            if agent_key == "data_engineer" and os.getenv("DATA_ENGINEER_USE_LLM") != "true":
+            if agent_key == "cio" and os.getenv("CIO_USE_LLM") != "true":
+                # The final decision is computed from the gate files, never from prose, so
+                # the stage needs no model call (and no tokens). CIO_USE_LLM=true restores it.
+                gates = {
+                    str(item["output"].get("gate")): item["output"]
+                    for item in checkpoints
+                    if isinstance(item.get("output"), dict) and item["output"].get("gate")
+                }
+                raw = json.dumps(calculate_cio_decision(gates).to_dict(), ensure_ascii=False)
+            elif agent_key == "data_engineer" and os.getenv("DATA_ENGINEER_USE_LLM") != "true":
                 raw = _redact(_materialize_datasets())
             else:
                 result = crew.kickoff()
