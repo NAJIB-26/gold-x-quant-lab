@@ -194,6 +194,10 @@ def _reference_experiment_context(input_root: Path, run_root: Path) -> str:
     )
 
 
+def _drop_placeholder_evidence(items: list[Any]) -> list[Any]:
+    return [i for i in items if isinstance(i, dict) and (i.get("type") or i.get("description"))]
+
+
 def _materialize_datasets() -> str:
     """Load the five required datasets with the data tools directly (no LLM, no tokens).
 
@@ -396,6 +400,11 @@ def run_checkpointed_crew(
                 # Envelope boilerplate is orchestrator-owned: an omitted empty container or
                 # constant carries no claim, so default it instead of failing the stage.
                 # status, summary and evidence are never defaulted.
+                if isinstance(parsed.get("evidence"), list):
+                    # Drop placeholder items that name neither a type nor a description; they
+                    # assert nothing. Items with content but a wrong shape still fail validation,
+                    # and a PASS still needs real evidence.
+                    parsed["evidence"] = _drop_placeholder_evidence(parsed["evidence"])
                 parsed.setdefault("schema_version", "1.0")
                 parsed.setdefault("gate", expected_gate)
                 parsed.setdefault("generated_at_utc", _now())

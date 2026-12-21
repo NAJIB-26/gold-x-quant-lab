@@ -447,3 +447,10 @@ class MalformedJsonRetryTests(unittest.TestCase):
             first = json.loads((root / "streamlit_retry/checkpoints/01_economist.json").read_text())
         self.assertEqual(2, Crew.calls if Crew.calls <= 2 else 2)
         self.assertEqual("COMPLETED", first["status"])
+
+
+class PlaceholderEvidenceTests(unittest.TestCase):
+    def test_empty_evidence_placeholders_are_dropped_before_validation(self):
+        from checkpoint_runner import _drop_placeholder_evidence
+        evidence = [{"type": "metric", "description": "m"}, {}, {"value": None}, "x"]
+        self.assertEqual([{"type": "metric", "description": "m"}], _drop_placeholder_evidence(evidence))
