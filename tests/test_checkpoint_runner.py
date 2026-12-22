@@ -467,3 +467,29 @@ class ResourceRequestNormalizationTests(unittest.TestCase):
         good = {"resource": "a", "reason": "b", "required_for": "c"}
         self.assertEqual([good], _normalize_resource_requests([good]))
         self.assertEqual([{"resource": "a"}], _normalize_resource_requests([{"resource": "a"}]))
+
+
+class ForecastAnchorContextTests(unittest.TestCase):
+    def test_anchor_context_is_unvalidated_and_missing_data_is_not_invented(self):
+        import tempfile
+        from pathlib import Path
+        from checkpoint_runner import _forecast_anchor_context
+        with tempfile.TemporaryDirectory() as tmp:
+            note = _forecast_anchor_context(Path(tmp))
+        self.assertIn("UNAVAILABLE", note)
+        self.assertIn("do not invent", note)
+
+    def test_anchor_context_lists_anchor_and_ranges_from_prices(self):
+        import tempfile
+        from pathlib import Path
+        import numpy as np
+        import pandas as pd
+        from checkpoint_runner import _forecast_anchor_context
+        dates = pd.bdate_range("2012-01-02", periods=3000)
+        close = 1500 * np.exp(np.cumsum(np.random.default_rng(2).normal(0, 0.01, len(dates))))
+        with tempfile.TemporaryDirectory() as tmp:
+            pd.DataFrame({"datetime": dates, "close": close}).to_csv(Path(tmp) / "XAU_USD.csv", index=False)
+            note = _forecast_anchor_context(Path(tmp))
+        self.assertIn("UNVALIDATED", note)
+        self.assertIn('"anchor"', note)
+        self.assertIn('"p10"', note)
