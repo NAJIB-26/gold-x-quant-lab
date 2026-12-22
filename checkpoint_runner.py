@@ -232,8 +232,6 @@ def _prepare_task(task: Any, checkpoints: list[dict[str, Any]], extra_context: s
     prepared = copy.copy(task)
     prepared.context = []
     prior = _checkpoint_context(checkpoints)
-    if extra_context:
-        prepared.description = str(task.description) + "\n\n" + extra_context
     if prior:
         prepared.description = (
             str(prepared.description)
@@ -241,6 +239,10 @@ def _prepare_task(task: Any, checkpoints: list[dict[str, Any]], extra_context: s
             + "Use them as evidence; do not repeat those stages:\n"
             + prior
         )
+    if extra_context:
+        # Last on purpose: the router trims the MIDDLE of prompts over 8000 characters and keeps
+        # the head and the tail, so anything in the middle can silently disappear.
+        prepared.description = str(prepared.description) + "\n\n" + extra_context
     return prepared
 
 
