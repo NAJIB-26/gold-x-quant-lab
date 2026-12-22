@@ -454,3 +454,16 @@ class PlaceholderEvidenceTests(unittest.TestCase):
         from checkpoint_runner import _drop_placeholder_evidence
         evidence = [{"type": "metric", "description": "m"}, {}, {"value": None}, "x"]
         self.assertEqual([{"type": "metric", "description": "m"}], _drop_placeholder_evidence(evidence))
+
+
+class ResourceRequestNormalizationTests(unittest.TestCase):
+    def test_synonym_keys_are_mapped_and_extras_dropped(self):
+        from checkpoint_runner import _normalize_resource_requests
+        out = _normalize_resource_requests([{"item": "anchor price", "why": "need signal", "blocked_stage": 5, "x": 1}])
+        self.assertEqual([{"resource": "anchor price", "reason": "need signal", "required_for": "5"}], out)
+
+    def test_canonical_items_are_unchanged_and_missing_fields_stay_missing(self):
+        from checkpoint_runner import _normalize_resource_requests
+        good = {"resource": "a", "reason": "b", "required_for": "c"}
+        self.assertEqual([good], _normalize_resource_requests([good]))
+        self.assertEqual([{"resource": "a"}], _normalize_resource_requests([{"resource": "a"}]))

@@ -194,6 +194,28 @@ def _reference_experiment_context(input_root: Path, run_root: Path) -> str:
     )
 
 
+_RESOURCE_KEY_SYNONYMS = {"item": "resource", "why": "reason", "blocked_stage": "required_for", "stage": "required_for"}
+_RESOURCE_KEYS = {"resource", "reason", "required_for"}
+
+
+def _normalize_resource_requests(items: Any) -> Any:
+    """Map obvious key synonyms and drop unknown keys; never invent values."""
+    if not isinstance(items, list):
+        return items
+    cleaned = []
+    for item in items:
+        if not isinstance(item, dict):
+            cleaned.append(item)
+            continue
+        renamed = {}
+        for key, value in item.items():
+            key = _RESOURCE_KEY_SYNONYMS.get(key, key) if _RESOURCE_KEY_SYNONYMS.get(key) not in item else key
+            if key in _RESOURCE_KEYS and key not in renamed:
+                renamed[key] = value if isinstance(value, str) else str(value)
+        cleaned.append(renamed)
+    return cleaned
+
+
 def _drop_placeholder_evidence(items: list[Any]) -> list[Any]:
     return [i for i in items if isinstance(i, dict) and (i.get("type") or i.get("description"))]
 
@@ -409,7 +431,9 @@ def run_checkpointed_crew(
                     parsed["evidence"] = _drop_placeholder_evidence(parsed["evidence"])
                 parsed.setdefault("schema_version", "1.0")
                 parsed.setdefault("gate", expected_gate)
-                parsed.setdefault("generated_at_utc", _now())
+                parsed["generated_at_utc"] = _now()  # the model cannot know the time
+                if "resource_requests" in parsed:
+                    parsed["resource_requests"] = _normalize_resource_requests(parsed["resource_requests"])
                 for key, empty in (("metrics", {}), ("thresholds", {}), ("blocking_reasons", []),
                                    ("resource_requests", [])):
                     parsed.setdefault(key, empty)
