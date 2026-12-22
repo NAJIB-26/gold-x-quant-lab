@@ -249,6 +249,31 @@ def _materialize_datasets() -> str:
     return note + (" Tool errors: " + "; ".join(errors) + "." if errors else "")
 
 
+def _forecast_anchor_context(input_root: Path) -> str:
+    """Anchor price and calibrated ranges from the deterministic forecast engine.
+
+    Supplies the Trader with the price anchor and range it would otherwise request. The values
+    are UNVALIDATED research fans (no demonstrated point-forecast edge), never a trade signal.
+    Missing prices yield an explicit unavailable note, never invented numbers.
+    """
+    try:
+        from forecast_engine import build_forecast, load_prices
+
+        document = build_forecast(load_prices(input_root / "XAU_USD.csv"), labels=("1d", "1w", "1m"))
+    except Exception as exc:  # noqa: BLE001 - reported to the agent as unavailable
+        return f"FORECAST ENGINE ANCHOR UNAVAILABLE ({type(exc).__name__}); do not invent an anchor price."
+    ranges = {
+        item["label"]: {k: item["quantile_prices"][k] for k in ("p10", "p50", "p90")}
+        for item in document["horizons"]
+    }
+    return (
+        "ORCHESTRATOR-SUPPLIED PRICE ANCHOR AND RANGE (deterministic forecast engine, "
+        "evidence_status=UNVALIDATED, experimental, no point-forecast edge demonstrated; the median "
+        "is the no-change price). Use as the anchor/range for an experimental paper signal only.\n"
+        + json.dumps({"anchor": document["anchor"], "ranges": ranges}, sort_keys=True)
+    )
+
+
 def _prepare_task(task: Any, checkpoints: list[dict[str, Any]], extra_context: str = "") -> Any:
     """Clone a task and replace CrewAI task-context replay with checkpoint context."""
     prepared = copy.copy(task)
@@ -361,6 +386,8 @@ def run_checkpointed_crew(
                 _reference_experiment_context(Path(fingerprint_root) / "input_data", run_root)
                 if index >= 3 else ""
             )
+            if index >= 5:
+                reference += "\n\n" + _forecast_anchor_context(Path(fingerprint_root) / "input_data")
             prepared_task = _prepare_task(tasks[index - 1], checkpoints, reference)
             crew = Crew(
                 agents=[agents[agent_key]],
