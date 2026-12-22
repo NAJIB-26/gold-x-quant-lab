@@ -62,7 +62,7 @@ class StreamlitDashboardIntegrationTests(unittest.TestCase):
     def _run_app(self) -> AppTest:
         return AppTest.from_file(str(APP), default_timeout=45).run()
 
-    def test_all_six_tabs_load_without_exceptions(self):
+    def test_all_tabs_load_without_exceptions(self):
         app = self._run_app()
 
         self.assertEqual([], list(app.exception))
@@ -74,6 +74,7 @@ class StreamlitDashboardIntegrationTests(unittest.TestCase):
                 "Model & Decision Controls",
                 "Monitoring & Daily Reporting",
                 "Operator Console",
+                "Price Forecasts",
             ],
             [tab.label for tab in app.tabs],
         )

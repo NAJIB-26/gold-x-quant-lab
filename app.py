@@ -857,9 +857,12 @@ if st.session_state.get("show_manual_data"):
     _manual_data_dialog()
 
 st.divider()
-trace_tab, signals_tab, collaboration_tab, controls_tab, monitoring_tab, operator_tab = st.tabs([
-    "Agent audit trail", "Experimental Signals", "Collaboration plan", "Model & Decision Controls", "Monitoring & Daily Reporting", "Operator Console"
+trace_tab, signals_tab, collaboration_tab, controls_tab, monitoring_tab, operator_tab, forecast_tab = st.tabs([
+    "Agent audit trail", "Experimental Signals", "Collaboration plan", "Model & Decision Controls", "Monitoring & Daily Reporting", "Operator Console", "Price Forecasts"
 ])
+with forecast_tab:
+    from forecast_ui import render_forecast_tab
+    render_forecast_tab(Path(os.getenv("ARTIFACT_INPUT_DIR", str(ARTIFACTS_ROOT / "input_data"))))
 with trace_tab:
     st.subheader("Agent decisions and handoffs")
     st.caption(
