@@ -7,9 +7,12 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+import tempfile
+
+from forecast_accuracy import ledger_rows, pending_rows, summarize
 from forecast_engine import BANNER, ForecastDataError, build_forecast, load_prices
 
-HORIZON_NAMES = {"1d": "يومي", "1m": "شهري", "3m": "ربع سنوي", "6m": "نصف سنوي", "12m": "سنوي"}
+HORIZON_NAMES = {"1d": "يومي (جلسة)", "1w": "5 جلسات", "1m": "شهري", "3m": "ربع سنوي", "6m": "نصف سنوي", "12m": "سنوي"}
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -69,3 +72,65 @@ def render_forecast_tab(input_dir: Path) -> None:
         )
         for warning in document["horizons"][0]["warnings"]:
             st.write("• " + warning)
+    render_accuracy_section()
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _remote_registry() -> tuple[str | None, str]:
+    """Download the registry from the private archive into a temp dir; returns (path, status)."""
+    try:
+        import forecast_store
+        target = Path(tempfile.mkdtemp(prefix="forecast_registry_"))
+        fetched = forecast_store.pull_registry(target)
+    except Exception as exc:  # noqa: BLE001 - shown to the operator without secrets
+        return None, f"تعذر قراءة سجل التوقعات من الأرشيف: {type(exc).__name__}"
+    if not fetched:
+        return None, "لم يُنشر سجل التوقعات بعد؛ يبدأ التراكم عند أول تشغيل ليومية نشر التوقعات."
+    return str(target), "OK"
+
+
+def ledger_table(rows: list[dict]) -> pd.DataFrame:
+    return pd.DataFrame([{
+        "الأفق": HORIZON_NAMES.get(r["label"], r["label"]),
+        "المصدر": "حي" if r["source"] == "LIVE" else "استرجاعي",
+        "تاريخ التوقع": r["anchor_date"], "تاريخ الهدف": r["target_date"],
+        "توقع (وسيط)": r["forecast_p50"], "P10": r["forecast_p10"], "P90": r["forecast_p90"],
+        "السعر الفعلي": r["realized_price"], "تاريخ السعر الفعلي": r["realized_date"],
+        "الخطأ": r["error"], "الخطأ %": r["abs_pct_error"],
+        "داخل P10–P90": "نعم" if r["in_p10_p90"] else "لا",
+    } for r in rows])
+
+
+def render_accuracy_section() -> None:
+    st.divider()
+    st.subheader("سجل دقة التوقعات — التوقع مقابل السعر الفعلي")
+    st.caption(
+        "كل توقع يُحفظ مرة واحدة ثم يُقارن بالإغلاق الفعلي عند بلوغ تاريخ هدفه. "
+        "السجل «الاسترجاعي» توقعات أُعيد بناؤها من بيانات سابقة فقط لبدء الإحصاء، ولا تدخل في أي ترقية."
+    )
+    path, status = _remote_registry()
+    if path is None:
+        st.info(status)
+        return
+    rows = ledger_rows(path)
+    pending = pending_rows(path)
+    if not rows:
+        st.info("لا توجد توقعات محلولة بعد.")
+    else:
+        summary = pd.DataFrame(summarize(rows)).rename(columns={
+            "source": "المصدر", "label": "الأفق", "resolved": "المحلول",
+            "coverage80": "تغطية P10–P90", "coverage50": "تغطية P25–P75",
+            "mape_pct": "متوسط الخطأ %", "bias": "الانحياز", "mean_pinball": "Pinball"})
+        st.dataframe(summary, use_container_width=True, hide_index=True)
+        horizon = st.selectbox("الأفق", ["الكل"] + list(HORIZON_NAMES), key="fc_ledger_h")
+        source = st.selectbox("المصدر", ["الكل", "LIVE", "BACKFILL"], key="fc_ledger_s")
+        shown = [r for r in rows if (horizon == "الكل" or r["label"] == horizon)
+                 and (source == "الكل" or r["source"] == source)]
+        st.dataframe(ledger_table(shown[-200:][::-1]), use_container_width=True, hide_index=True)
+        csv_path = Path(path) / "accuracy_ledger.csv"
+        if csv_path.exists():
+            st.download_button("تنزيل سجل الدقة (CSV)", csv_path.read_bytes(),
+                               file_name="accuracy_ledger.csv", mime="text/csv")
+    if pending:
+        with st.expander(f"توقعات قيد الانتظار ({len(pending)})", expanded=False):
+            st.dataframe(pd.DataFrame(pending[-200:][::-1]), use_container_width=True, hide_index=True)

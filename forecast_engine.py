@@ -5,7 +5,8 @@ mandatory experimental flags. Point forecasts have no demonstrated edge: the med
 no-change price and the value of the engine is the *width and calibration* of the fan.
 
 Methods (documented in each horizon's ``method`` field):
-- 1 day: EWMA-volatility-scaled empirical standardized returns (reacts to the live price).
+- 1 and 5 days: EWMA-volatility-scaled empirical standardized returns (the 5-day fan scales
+  the one-day sigma by sqrt(5); the daily fan reacts to the live price).
 - 21/63/126/252 days: empirical unconditional h-day log-return quantiles (median-centred)
   over a trailing window; research on this archive showed no gain from conditioning at
   these horizons.
@@ -24,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 SCHEMA_VERSION = "1.0"
-HORIZONS: dict[str, int] = {"1d": 1, "1m": 21, "3m": 63, "6m": 126, "12m": 252}
+HORIZONS: dict[str, int] = {"1d": 1, "1w": 5, "1m": 21, "3m": 63, "6m": 126, "12m": 252}
 QUANTILES: tuple[float, ...] = (0.10, 0.25, 0.50, 0.75, 0.90)
 EWMA_LAMBDA = 0.94
 TRAILING_WINDOW = 2520  # about ten trading years
@@ -82,12 +83,15 @@ def ewma_sigma(returns: np.ndarray, lam: float = EWMA_LAMBDA) -> np.ndarray:
 
 def _raw_log_fan(returns: np.ndarray, horizon: int) -> dict[float, float]:
     """Median-centred log-return quantiles for one horizon from data up to now."""
-    if horizon == 1:
+    if horizon <= 5:
         sigma = ewma_sigma(returns)
-        z = returns[1:] / sigma[:-1]
-        z = z[-TRAILING_WINDOW:]
+        csum = np.concatenate([[0.0], np.cumsum(returns)])
+        # h-day return standardized by the sqrt(h)-scaled sigma known at the window start
+        window = csum[horizon + 1:] - csum[1:-horizon] if horizon > 1 else returns[1:]
+        scale_hist = sigma[:-horizon] * np.sqrt(horizon) if horizon > 1 else sigma[:-1]
+        z = (window / scale_hist)[-TRAILING_WINDOW:]
         z = z - np.median(z)
-        scale = sigma[-1]
+        scale = sigma[-1] * np.sqrt(horizon)
         return {q: float(np.quantile(z, q) * scale) for q in QUANTILES}
     csum = np.concatenate([[0.0], np.cumsum(returns)])
     window = csum[horizon:] - csum[:-horizon]
@@ -168,7 +172,7 @@ def forecast_horizon(prices: pd.Series, label: str, *, anchor_price: float | Non
         "anchor_price": round(anchor, 2),
         "anchor_date": pd.Timestamp(anchor_date).date().isoformat(),
         "live_anchor": bool(live and anchor_price is not None),
-        "method": ("ewma_vol_scaled_empirical" if horizon == 1 else "empirical_unconditional_h_day")
+        "method": ("ewma_vol_scaled_empirical" if horizon <= 5 else "empirical_unconditional_h_day")
                   + "+walk_forward_calibration",
         "calibration_k": round(k, 4),
         "quantile_prices": {f"p{int(q * 100)}": round(anchor * float(np.exp(v)), 2) for q, v in fan.items()},
