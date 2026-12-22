@@ -32,8 +32,8 @@ class ForecastEngineTests(unittest.TestCase):
             self.assertEqual("UNVALIDATED", item["evidence_status"])
             self.assertTrue(item["warnings"])
 
-    def test_all_five_horizons_with_ordered_quantiles_and_no_change_median(self):
-        self.assertEqual(["1d", "1m", "3m", "6m", "12m"], [h["label"] for h in self.doc["horizons"]])
+    def test_all_six_horizons_with_ordered_quantiles_and_no_change_median(self):
+        self.assertEqual(["1d", "1w", "1m", "3m", "6m", "12m"], [h["label"] for h in self.doc["horizons"]])
         for item in self.doc["horizons"]:
             q = item["quantile_prices"]
             self.assertLess(q["p10"], q["p25"])
@@ -94,14 +94,14 @@ class RegistryTests(unittest.TestCase):
         history = prices.iloc[:-30]
         doc = fe.build_forecast(history, evaluate=False)
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(5, fr.log_forecasts(doc, tmp))
+            self.assertEqual(6, fr.log_forecasts(doc, tmp))
             self.assertEqual(0, fr.log_forecasts(doc, tmp))
             self.assertTrue(fr.verify_chain(Path(tmp) / fr.ISSUED))
             resolved = fr.resolve_forecasts(prices, tmp)
             labels = sorted(r["label"] for r in resolved)
-            self.assertEqual(["1d", "1m"], labels)  # only horizons whose target date has passed
+            self.assertEqual(["1d", "1m", "1w"], labels)  # only horizons whose target date has passed
             self.assertTrue(fr.verify_chain(Path(tmp) / fr.RESOLVED))
-            self.assertEqual(2, len(fr.resolve_forecasts(prices, tmp)))  # idempotent
+            self.assertEqual(3, len(fr.resolve_forecasts(prices, tmp)))  # idempotent
 
     def test_tampering_breaks_the_chain(self):
         doc = fe.build_forecast(synthetic_prices(), evaluate=False)
@@ -119,7 +119,7 @@ class RegistryTests(unittest.TestCase):
         prices = synthetic_prices()
         doc = fe.build_forecast(prices, live_price=float(prices.iloc[-1]) * 1.01, evaluate=False)
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(4, fr.log_forecasts(doc, tmp))
+            self.assertEqual(5, fr.log_forecasts(doc, tmp))
 
 
 if __name__ == "__main__":
@@ -131,5 +131,93 @@ class ForecastUiTests(unittest.TestCase):
         from forecast_ui import forecast_table
         doc = fe.build_forecast(synthetic_prices(), evaluate=False)
         table = forecast_table(doc)
-        self.assertEqual(5, len(table))
+        self.assertEqual(6, len(table))
         self.assertTrue((table["الحالة"] == "UNVALIDATED").all())
+
+
+class AccuracyLedgerTests(unittest.TestCase):
+    def test_five_session_forecast_is_compared_with_the_price_five_sessions_later(self):
+        import forecast_accuracy as fa
+        prices = synthetic_prices(n=2600)
+        history = prices.iloc[:-10]
+        doc = fe.build_forecast(history, evaluate=False, labels=("1w",))
+        with tempfile.TemporaryDirectory() as tmp:
+            fr.log_forecasts(doc, tmp)
+            fr.resolve_forecasts(prices, tmp)
+            rows = fa.ledger_rows(tmp)
+            self.assertEqual(1, len(rows))
+            row = rows[0]
+            anchor_pos = prices.index.get_loc(history.index[-1])
+            self.assertEqual(round(float(prices.iloc[anchor_pos + 5]), 2), row["realized_price"])
+            self.assertEqual(prices.index[anchor_pos + 5].date().isoformat(), row["realized_date"])
+            self.assertEqual("LIVE", row["source"])
+            self.assertEqual(round(row["realized_price"] - row["forecast_p50"], 2), row["error"])
+            paths = fa.write_ledger_files(tmp)
+            self.assertIn("realized_price", paths["ledger"].read_text().splitlines()[0])
+
+    def test_pending_forecasts_are_listed_until_resolved(self):
+        import forecast_accuracy as fa
+        prices = synthetic_prices(n=2600)
+        doc = fe.build_forecast(prices, evaluate=False, labels=("1m",))
+        with tempfile.TemporaryDirectory() as tmp:
+            fr.log_forecasts(doc, tmp)
+            fr.resolve_forecasts(prices, tmp)
+            self.assertEqual(1, len(fa.pending_rows(tmp)))
+            self.assertEqual([], fa.ledger_rows(tmp))
+
+    def test_backfill_is_flagged_idempotent_and_excluded_from_promotion(self):
+        import forecast_accuracy as fa
+        prices = synthetic_prices(n=3000)
+        with tempfile.TemporaryDirectory() as tmp:
+            added = fr.backfill_registry(prices, tmp, count=10)
+            self.assertGreater(added, 0)
+            self.assertEqual(0, fr.backfill_registry(prices, tmp, count=10))
+            fr.resolve_forecasts(prices, tmp)
+            rows = fa.ledger_rows(tmp)
+            self.assertTrue(rows)
+            self.assertTrue(all(r["source"] == "BACKFILL" for r in rows))
+            self.assertEqual({}, fr.resolved_by_label(tmp))  # promotion sees LIVE only
+            self.assertTrue(fr.verify_chain(Path(tmp) / fr.ISSUED))
+            stats = fa.summarize(rows)
+            self.assertTrue(all(0 <= s["coverage80"] <= 1 for s in stats))
+
+    def test_backfill_uses_only_past_data(self):
+        prices = synthetic_prices(n=3000)
+        altered = prices.copy()
+        altered.iloc[-3:] *= 5
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            fr.backfill_registry(prices, a, count=5)
+            fr.backfill_registry(altered, b, count=5)
+            first = [r for r in fr._read(Path(a) / fr.ISSUED) if r["label"] == "12m"]
+            second = [r for r in fr._read(Path(b) / fr.ISSUED) if r["label"] == "12m"]
+            self.assertEqual([r["quantile_prices"] for r in first], [r["quantile_prices"] for r in second])
+
+
+class ForecastStoreTests(unittest.TestCase):
+    def test_pull_and_push_use_the_archive_store(self):
+        from unittest.mock import patch
+        import forecast_store as store
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch("audit_store._get_file", side_effect=lambda p, archive=True: b"x\n" if p.endswith("issued.jsonl") else None) as get, \
+             patch("audit_store._commit_files") as commit:
+            fetched = store.pull_registry(tmp)
+            self.assertEqual(["issued.jsonl"], fetched)
+            self.assertTrue(all(call.kwargs["archive"] for call in get.call_args_list))
+            (Path(tmp) / "resolved.jsonl").write_text("y\n")
+            pushed = store.push_registry(tmp, "msg")
+            self.assertEqual(["forecast-registry/issued.jsonl", "forecast-registry/resolved.jsonl"], pushed)
+            commit.assert_called_once()
+
+
+class AccuracyUiTests(unittest.TestCase):
+    def test_ledger_table_shows_forecast_beside_realized_price(self):
+        from forecast_ui import ledger_table
+        table = ledger_table([{
+            "source": "LIVE", "label": "1w", "anchor_date": "2026-12-01", "target_date": "2026-12-08",
+            "forecast_p50": 3600.0, "forecast_p10": 3500.0, "forecast_p90": 3700.0,
+            "realized_price": 3625.5, "realized_date": "2026-12-08", "error": 25.5,
+            "abs_pct_error": 0.7083, "in_p10_p90": True,
+        }])
+        self.assertEqual(3625.5, table.iloc[0]["السعر الفعلي"])
+        self.assertEqual("نعم", table.iloc[0]["داخل P10–P90"])
+        self.assertEqual("5 جلسات", table.iloc[0]["الأفق"])
