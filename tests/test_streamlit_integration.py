@@ -180,3 +180,14 @@ class StreamlitDashboardIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FailureSplitTests(unittest.TestCase):
+    def test_valid_gate_outcomes_are_not_reported_as_contract_failures(self):
+        import app
+        contract, outcomes = app._split_failures([
+            {"agent": "Risk", "stage": 6, "decision": "FAIL", "reasons": ["x"], "summary": "s"},
+            {"agent": "Quant", "stage": 3, "decision": "UNSTRUCTURED_OUTPUT", "reasons": ["y"], "summary": "s"},
+        ])
+        self.assertEqual(["Quant"], [item["agent"] for item in contract])
+        self.assertEqual(["Risk"], [item["agent"] for item in outcomes])

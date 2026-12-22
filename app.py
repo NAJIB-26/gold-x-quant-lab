@@ -137,18 +137,34 @@ def _failed_agent_records(trace: dict | None) -> list[dict]:
     return failures
 
 
+def _split_failures(failures: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Separate real output-format failures from valid gate outcomes (FAIL/BLOCKED/NO_GO)."""
+    contract = [item for item in failures if item["decision"] == "UNSTRUCTURED_OUTPUT"]
+    outcomes = [item for item in failures if item["decision"] != "UNSTRUCTURED_OUTPUT"]
+    return contract, outcomes
+
+
 def _render_agent_failures(trace: dict | None) -> None:
     failures = _failed_agent_records(trace)
     if not failures:
         return
-    names = ", ".join(
-        f"{item['agent']} (stage {item['stage']})" for item in failures
-    )
-    st.error(
-        "Agent output contract failed — blocked agents: "
-        + names
-        + ". No valid CIO decision was derived from these outputs."
-    )
+    contract, outcomes = _split_failures(failures)
+
+    def names_of(items: list[dict]) -> str:
+        return ", ".join(f"{item['agent']} (stage {item['stage']})" for item in items)
+
+    if contract:
+        st.error(
+            "Agent output contract failed — blocked agents: "
+            + names_of(contract)
+            + ". No valid CIO decision was derived from these outputs."
+        )
+    if outcomes:
+        st.warning(
+            "Research gates did not pass — " + names_of(outcomes)
+            + ". These are valid, well-formed gate results (a NO-GO research outcome), "
+            "not output-format errors."
+        )
     with st.expander("Failed agent details", expanded=True):
         for item in failures:
             st.markdown(f"**{item['agent']} — stage {item['stage']}**")
