@@ -14,6 +14,11 @@ HORIZON_DAYS = {"1d": 1, "1w": 5, "1m": 21, "3m": 63, "6m": 126, "12m": 252}
 CONFIDENCE_WEIGHT = {"low": 0.5, "medium": 0.75, "high": 1.0}
 VOL_MULTIPLIER_BOUNDS = (0.8, 2.0)
 EVENT_SOURCE_STATUS = "UNVALIDATED"
+# Share of an event's impact that is still news: markets move on the surprise, not the event.
+PRICED_IN_WEIGHT = {"NOT_PRICED": 1.0, "PARTIALLY_PRICED": 0.5, "FULLY_PRICED": 0.1}
+# Volatility builds before a scheduled event and collapses after it ("volatility crush").
+# The 0.3 post-event weight is an assumption taken from equity-option behaviour, UNVALIDATED for gold.
+PHASE_VOL_WEIGHT = {"PRE_EVENT": 1.0, "EVENT_DAY": 1.0, "POST_EVENT": 0.3}
 
 
 def aggregate_events(events: list[dict[str, Any]]) -> dict[str, Any]:
@@ -25,8 +30,14 @@ def aggregate_events(events: list[dict[str, Any]]) -> dict[str, Any]:
     low, high = VOL_MULTIPLIER_BOUNDS
     for label, days in HORIZON_DAYS.items():
         active = [e for e in events if HORIZON_DAYS[e["horizon"]] >= days]
-        weighted_impact = sum(e["impact_coefficient"] * CONFIDENCE_WEIGHT[e["confidence"]] for e in active)
-        weighted_vol = sum(e["volatility_adjustment_pct"] * CONFIDENCE_WEIGHT[e["confidence"]] for e in active) / 100
+        weighted_impact = sum(
+            e["impact_coefficient"] * CONFIDENCE_WEIGHT[e["confidence"]] * PRICED_IN_WEIGHT[e["priced_in"]]
+            for e in active
+        )
+        weighted_vol = sum(
+            e["volatility_adjustment_pct"] * CONFIDENCE_WEIGHT[e["confidence"]] * PHASE_VOL_WEIGHT[e["phase"]]
+            for e in active
+        ) / 100
         result[label] = {
             "events": len(active),
             "net_impact": round(math.tanh(weighted_impact), 4),
@@ -34,7 +45,7 @@ def aggregate_events(events: list[dict[str, Any]]) -> dict[str, Any]:
         }
     return {
         "evidence_status": EVENT_SOURCE_STATUS,
-        "note": "Subjective, unvalidated; only vol_multiplier may widen a forecast fan; net_impact never moves the median.",
+        "note": "Subjective, unvalidated; only vol_multiplier may widen a forecast fan; net_impact never moves the median. net_impact counts only the not-yet-priced share of each event.",
         "by_horizon": result,
     }
 

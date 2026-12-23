@@ -96,8 +96,21 @@ class EventItem(StrictModel):
     volatility_adjustment_pct: float = Field(ge=-50.0, le=200.0)
     horizon: Literal["1d", "1w", "1m", "3m"]
     confidence: Literal["low", "medium", "high"]
+    priced_in: Literal["NOT_PRICED", "PARTIALLY_PRICED", "FULLY_PRICED"]
+    phase: Literal["PRE_EVENT", "EVENT_DAY", "POST_EVENT"]
     rationale: str = Field(min_length=1, max_length=200)
     source_ref: str = Field(min_length=1, max_length=120)
+
+    @model_validator(mode="after")
+    def priced_in_limits_direction(self):
+        # The coefficient measures the expected SURPRISE, not the event: what markets already
+        # price in cannot move the price again in the same direction.
+        cap = {"NOT_PRICED": 1.0, "PARTIALLY_PRICED": 0.5, "FULLY_PRICED": 0.1}[self.priced_in]
+        if abs(self.impact_coefficient) > cap:
+            raise ValueError(
+                f"impact_coefficient {self.impact_coefficient} exceeds {cap} for {self.priced_in} events"
+            )
+        return self
 
     @model_validator(mode="after")
     def gold_scope_only(self):

@@ -56,12 +56,28 @@ class EventToolTests(unittest.TestCase):
         self.assertEqual([], out["articles"])
 
 
+class MarketExpectationsTests(unittest.TestCase):
+    def test_changes_over_five_and_twenty_sessions_skip_missing_days(self):
+        obs = [{"date": f"2026-11-{d:02d}", "value": str(4.0 + d / 10)} for d in range(1, 29)]
+        obs.insert(10, {"date": "2026-11-09", "value": "."})
+        with patch.dict("os.environ", {"FRED_API_KEY": "k"}), patch("requests.get", return_value=_resp({"observations": obs})):
+            out = et.market_expectations(today=date(2026, 12, 1))
+        dgs2 = out["series"]["DGS2"]
+        self.assertAlmostEqual(0.5, dgs2["change_5_sessions"], places=3)
+        self.assertAlmostEqual(2.0, dgs2["change_20_sessions"], places=3)
+        self.assertIn("not available", out["note"])
+
+    def test_missing_key_fails_closed(self):
+        with patch.dict("os.environ", {"FRED_API_KEY": ""}):
+            self.assertIn("error", et.market_expectations())
+
+
 class EventImpactTests(unittest.TestCase):
     EVENTS = [
         {"event_type": "CENTRAL_BANK", "title": "x", "impact_coefficient": -0.5, "volatility_adjustment_pct": 60,
-         "horizon": "1w", "confidence": "high", "rationale": "r", "source_ref": "s"},
+         "horizon": "1w", "confidence": "high", "priced_in": "NOT_PRICED", "phase": "PRE_EVENT", "rationale": "r", "source_ref": "s"},
         {"event_type": "GEOPOLITICAL", "title": "y", "impact_coefficient": 0.9, "volatility_adjustment_pct": 150,
-         "horizon": "3m", "confidence": "low", "rationale": "r", "source_ref": "s"},
+         "horizon": "3m", "confidence": "low", "priced_in": "NOT_PRICED", "phase": "EVENT_DAY", "rationale": "r", "source_ref": "s"},
     ]
 
     def test_aggregation_is_bounded_and_horizon_aware(self):
@@ -91,3 +107,24 @@ class EventImpactTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PricedInTests(unittest.TestCase):
+    BASE = {"event_type": "CENTRAL_BANK", "title": "FOMC", "impact_coefficient": -0.6,
+            "volatility_adjustment_pct": 50, "horizon": "1w", "confidence": "high",
+            "priced_in": "NOT_PRICED", "phase": "PRE_EVENT", "rationale": "r", "source_ref": "s"}
+
+    def test_fully_priced_event_cannot_carry_a_large_direction(self):
+        from agent_contracts import EventItem
+        EventItem.model_validate(self.BASE)
+        with self.assertRaises(Exception):
+            EventItem.model_validate({**self.BASE, "priced_in": "FULLY_PRICED"})
+        EventItem.model_validate({**self.BASE, "priced_in": "FULLY_PRICED", "impact_coefficient": -0.1})
+
+    def test_aggregation_discounts_priced_in_impact_and_post_event_volatility(self):
+        fresh = ei.aggregate_events([self.BASE])["by_horizon"]["1w"]
+        priced = ei.aggregate_events([{**self.BASE, "priced_in": "FULLY_PRICED", "impact_coefficient": -0.1}])["by_horizon"]["1w"]
+        post = ei.aggregate_events([{**self.BASE, "phase": "POST_EVENT"}])["by_horizon"]["1w"]
+        self.assertLess(abs(priced["net_impact"]), abs(fresh["net_impact"]) / 3)
+        self.assertEqual(fresh["vol_multiplier"], priced["vol_multiplier"])  # uncertainty is not discounted
+        self.assertLess(post["vol_multiplier"], fresh["vol_multiplier"])

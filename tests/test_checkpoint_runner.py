@@ -32,6 +32,7 @@ def _event_payload(status="PASS"):
         "events": [{
             "event_type": "CENTRAL_BANK", "title": "FOMC statement", "impact_coefficient": -0.3,
             "volatility_adjustment_pct": 40, "horizon": "1w", "confidence": "medium",
+            "priced_in": "PARTIALLY_PRICED", "phase": "PRE_EVENT",
             "rationale": "Policy-rate guidance may lift real yields.",
             "source_ref": "fetch_scheduled_macro_events:FOMC",
         }],
