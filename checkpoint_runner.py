@@ -187,13 +187,34 @@ def _reference_experiment_context(input_root: Path, run_root: Path) -> str:
             reports[crisis] = json.loads(paths[crisis].read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError, KeyError):
             reports[crisis] = {"status": "BLOCKED", "blocking_reason": "report unreadable"}
+    try:
+        grids = json.loads(paths["sensitivity"].read_text(encoding="utf-8")).get("grids", {})
+    except (OSError, json.JSONDecodeError, KeyError):
+        grids = {}
+    sensitivity = {
+        crisis: {
+            "lookbacks_10_20_60_net_return_pct": [c["net_return_pct"] for c in grid["lookback"]],
+            "lookbacks_10_20_60_max_drawdown_pct": [c["max_drawdown_pct"] for c in grid["lookback"]],
+            "cost_3.5_7_14_21_bps_net_return_pct": [c["net_return_pct"] for c in grid["transaction_cost"]],
+            "cost_3.5_7_14_21_bps_max_drawdown_pct": [c["max_drawdown_pct"] for c in grid["transaction_cost"]],
+            "window_offset_minus3_plus3_months_net_return_pct": [c["net_return_pct"] for c in grid["window_offset"]],
+            "window_offset_minus3_plus3_months_max_drawdown_pct": [c["max_drawdown_pct"] for c in grid["window_offset"]],
+            "cells_net_positive": f'{grid["cells_net_positive"]}/{grid["cells_computed"]}',
+            "cells_within_15pct_drawdown_limit": f'{grid["cells_within_drawdown_limit"]}/{grid["cells_computed"]}',
+            "worst_max_drawdown_pct": grid["worst_max_drawdown_pct"],
+        }
+        for crisis, grid in grids.items()
+    }
     return (
         "ORCHESTRATOR-COMPUTED REFERENCE EXPERIMENT (deterministic, executed by backtest.py; "
         "cite these values, do not recompute or invent others). The XGBoost experiment is NOT "
         "executed in this run; treat it only as proposed future work.\n"
         "Strategy code:\n" + REFERENCE_STRATEGY_CODE + "\n"
-        "Report files: backtest/crisis_2008.json, backtest/crisis_2020.json\n"
+        "Report files: backtest/crisis_2008.json, backtest/crisis_2020.json, backtest/crisis_sensitivity.json\n"
         + json.dumps(reports, ensure_ascii=False, sort_keys=True)
+        + "\nSENSITIVITY (already computed by code: lookback, transaction cost and window-offset "
+        "grids; do NOT request these as missing resources, cite them): "
+        + json.dumps(sensitivity, ensure_ascii=False, sort_keys=True)
     )
 
 

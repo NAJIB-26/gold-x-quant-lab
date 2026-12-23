@@ -89,25 +89,34 @@ def _load_prices(csv_path: str | Path) -> pd.DataFrame:
     return frame[["date", "close"]].reset_index(drop=True)
 
 
-def _calculate_report(prices: pd.DataFrame, crisis: str) -> CrisisBacktestReport:
-    start, end = CRISIS_WINDOWS[crisis]
+def _calculate_report(
+    prices: pd.DataFrame,
+    crisis: str,
+    *,
+    lookback: int = LOOKBACK_SESSIONS,
+    cost_bps: float = ROUND_TRIP_COST_BPS,
+    window: tuple[str, str] | None = None,
+) -> CrisisBacktestReport:
+    start, end = window or CRISIS_WINDOWS[crisis]
     report = CrisisBacktestReport(
         crisis=crisis,
         status="BLOCKED",
         strategy_name="xau_usd_20d_momentum_reference",
         start_date=start,
         end_date=end,
+        transaction_cost_bps=cost_bps,
+        lookback_sessions=lookback,
     )
     prices = prices.copy()
     prices["daily_return"] = prices["close"].pct_change()
-    prices["momentum"] = prices["close"].pct_change(LOOKBACK_SESSIONS)
+    prices["momentum"] = prices["close"].pct_change(lookback)
     # The signal is shifted one session: today's position only uses yesterday's
     # completed momentum observation.
     prices["position"] = prices["momentum"].map(lambda value: 1.0 if value > 0 else (-1.0 if value < 0 else 0.0)).shift(1)
     prices["position"] = prices["position"].fillna(0.0)
     prices["turnover"] = prices["position"].diff().abs().fillna(prices["position"].abs())
     prices["gross_strategy_return"] = prices["position"] * prices["daily_return"]
-    prices["net_strategy_return"] = prices["gross_strategy_return"] - prices["turnover"] * (ROUND_TRIP_COST_BPS / 10000.0)
+    prices["net_strategy_return"] = prices["gross_strategy_return"] - prices["turnover"] * (cost_bps / 10000.0)
 
     window = prices[(prices["date"] >= pd.Timestamp(start)) & (prices["date"] <= pd.Timestamp(end))].copy()
     report.observations = int(len(window))
@@ -132,6 +141,59 @@ def _calculate_report(prices: pd.DataFrame, crisis: str) -> CrisisBacktestReport
     return report
 
 
+SENSITIVITY_LOOKBACKS = (10, 20, 60)
+SENSITIVITY_COSTS_BPS = (3.5, 7.0, 14.0, 21.0)
+SENSITIVITY_OFFSET_MONTHS = (-3, 3)
+RISK_DRAWDOWN_LIMIT_PCT = 15.0
+
+
+def _cell(report: CrisisBacktestReport) -> dict:
+    return {
+        "status": report.status,
+        "window": [report.start_date, report.end_date],
+        "lookback_sessions": report.lookback_sessions,
+        "transaction_cost_bps": report.transaction_cost_bps,
+        "net_return_pct": report.net_return_pct,
+        "max_drawdown_pct": report.max_drawdown_pct,
+        "trades": report.trades,
+        "blocking_reason": report.blocking_reason,
+    }
+
+
+def sensitivity_analysis(prices: pd.DataFrame) -> dict:
+    """Deterministic sensitivity of the reference strategy: lookback, cost and window offset.
+
+    Offsets shift each crisis window by whole months (a "block offset") to show whether the
+    result depends on the exact calendar boundaries. Nothing here is fitted or tuned.
+    """
+    out: dict = {"strategy_name": "xau_usd_20d_momentum_reference", "grids": {}}
+    for crisis, (start, end) in CRISIS_WINDOWS.items():
+        lookbacks = [_cell(_calculate_report(prices, crisis, lookback=lb)) for lb in SENSITIVITY_LOOKBACKS]
+        costs = [_cell(_calculate_report(prices, crisis, cost_bps=c)) for c in SENSITIVITY_COSTS_BPS]
+        offsets = []
+        for months in SENSITIVITY_OFFSET_MONTHS:
+            shifted = (
+                (pd.Timestamp(start) + pd.DateOffset(months=months)).strftime("%Y-%m-%d"),
+                (pd.Timestamp(end) + pd.DateOffset(months=months)).strftime("%Y-%m-%d"),
+            )
+            cell = _cell(_calculate_report(prices, crisis, window=shifted))
+            cell["offset_months"] = months
+            offsets.append(cell)
+        computed = [c for c in lookbacks + costs + offsets if c["status"] == "COMPUTED"]
+        worst_dd = max((c["max_drawdown_pct"] for c in computed), default=None)
+        out["grids"][crisis] = {
+            "lookback": lookbacks, "transaction_cost": costs, "window_offset": offsets,
+            "cells_computed": len(computed),
+            "cells_total": len(lookbacks) + len(costs) + len(offsets),
+            "cells_net_positive": sum(1 for c in computed if (c["net_return_pct"] or 0) > 0),
+            "worst_max_drawdown_pct": worst_dd,
+            "cells_within_drawdown_limit": sum(
+                1 for c in computed if c["max_drawdown_pct"] is not None and c["max_drawdown_pct"] <= RISK_DRAWDOWN_LIMIT_PCT
+            ),
+        }
+    return out
+
+
 def run_crisis_backtest_reports(csv_path: str | Path, output_dir: str | Path) -> dict[str, Path]:
     """Write one JSON report per crisis plus a combined human-readable report."""
     output = Path(output_dir)
@@ -139,10 +201,14 @@ def run_crisis_backtest_reports(csv_path: str | Path, output_dir: str | Path) ->
     try:
         prices = _load_prices(csv_path)
         reports = {crisis: _calculate_report(prices, crisis) for crisis in CRISIS_WINDOWS}
+        sensitivity = sensitivity_analysis(prices)
     except (OSError, ValueError, pd.errors.ParserError) as exc:
         reports = {crisis: _empty_report(crisis, str(exc)) for crisis in CRISIS_WINDOWS}
+        sensitivity = {"status": "BLOCKED", "blocking_reason": str(exc), "grids": {}}
+    sens_path = output / "crisis_sensitivity.json"
+    sens_path.write_text(json.dumps(sensitivity, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    paths: dict[str, Path] = {}
+    paths: dict[str, Path] = {"sensitivity": sens_path}
     for crisis, report in reports.items():
         path = output / f"crisis_{crisis}.json"
         path.write_text(json.dumps(report.to_dict(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

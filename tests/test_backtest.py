@@ -26,7 +26,7 @@ class BacktestTests(unittest.TestCase):
 
             paths = run_crisis_backtest_reports(csv_path, output_dir)
 
-            self.assertEqual(set(paths), {"2008", "2020", "combined"})
+            self.assertEqual(set(paths), {"2008", "2020", "combined", "sensitivity"})
             report_2008 = json.loads(paths["2008"].read_text(encoding="utf-8"))
             report_2020 = json.loads(paths["2020"].read_text(encoding="utf-8"))
             self.assertEqual(report_2008["status"], "COMPUTED")
@@ -48,3 +48,30 @@ class BacktestTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SensitivityTests(BacktestTests):
+    def test_sensitivity_grids_are_deterministic_and_cost_monotone(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._synthetic_prices(root / "xau.csv")
+            first = run_crisis_backtest_reports(root / "xau.csv", root / "a")["sensitivity"].read_text()
+            second = run_crisis_backtest_reports(root / "xau.csv", root / "b")["sensitivity"].read_text()
+            self.assertEqual(first, second)
+            grid = json.loads(first)["grids"]["2008"]
+            self.assertEqual(3, len(grid["lookback"]))
+            self.assertEqual(4, len(grid["transaction_cost"]))
+            self.assertEqual(2, len(grid["window_offset"]))
+            net = [c["net_return_pct"] for c in grid["transaction_cost"]]
+            self.assertEqual(net, sorted(net, reverse=True))  # higher cost never improves net return
+            self.assertEqual(7.0, grid["transaction_cost"][1]["transaction_cost_bps"])
+            base = json.loads((root / "a" / "crisis_2008.json").read_text())
+            self.assertAlmostEqual(base["net_return_pct"], grid["transaction_cost"][1]["net_return_pct"])
+
+    def test_missing_prices_block_sensitivity_without_numbers(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = run_crisis_backtest_reports(root / "missing.csv", root / "out")
+            data = json.loads(paths["sensitivity"].read_text())
+        self.assertEqual("BLOCKED", data["status"])
+        self.assertEqual({}, data["grids"])
