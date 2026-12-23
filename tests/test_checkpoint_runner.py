@@ -564,3 +564,16 @@ class EventAnalystStageTests(unittest.TestCase):
         payload["events"][0]["title"] = "Tech stock earnings surprise"
         errors = validate_non_gate_agent_payload("event_analyst", payload)
         self.assertTrue(any("outside gold-price scope" in e for e in errors))
+
+
+class EventAnalystTraceTests(unittest.TestCase):
+    def test_unavailable_event_layer_is_an_outcome_not_a_contract_failure(self):
+        import json
+        from agent_trace import build_agent_trace
+        raw = json.dumps({"schema_version": "agent_payload_v1", "agent": "event_analyst", "status": "BLOCKED",
+                          "summary": "Event layer unavailable for this run.", "events": [], "metrics": {},
+                          "evidence": [], "blocking_reasons": ["bad json"], "resource_requests": []})
+        trace = build_agent_trace(["note", "note", raw], run_id="t")
+        record = trace["agents"][2]
+        self.assertEqual("Event Analyst", record["agent"])
+        self.assertNotEqual("UNSTRUCTURED_OUTPUT", record["decision"])
