@@ -4,12 +4,12 @@ from agent_trace import build_agent_trace, normalize_agent_output
 
 
 class AgentTraceTests(unittest.TestCase):
-    def test_trace_contains_eight_agents_and_auditable_fields(self):
+    def test_trace_contains_nine_agents_and_auditable_fields(self):
         raw = [
             '{"gate":"DATA_GATE","status":"BLOCKED","summary":"Missing FRED","metrics":{},"thresholds":{},"evidence":[],"blocking_reasons":["key missing"],"resource_requests":[{"resource":"FRED_API_KEY","reason":"fetch data","required_for":"DATA_GATE"}]}'
         ]
         trace = build_agent_trace(raw, "run-test")
-        self.assertEqual(len(trace["agents"]), 8)
+        self.assertEqual(len(trace["agents"]), 9)
         first = trace["agents"][0]
         for field in ("summary", "evidence", "decision", "certainty", "tools_used", "data_gaps", "blocking_reasons", "next_step"):
             self.assertIn(field, first)

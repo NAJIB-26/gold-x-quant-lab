@@ -17,6 +17,7 @@ def main() -> int:
     parser.add_argument("--prices", required=True, help="XAU_USD daily CSV (datetime/date + close)")
     parser.add_argument("--out", default="artifacts/forecasts")
     parser.add_argument("--live-price", type=float, default=None, help="optional manual/live price for the daily fan")
+    parser.add_argument("--events", default=None, help="event_register.json from a run; writes a vol-overlay forecast")
     args = parser.parse_args()
     prices = load_prices(args.prices)
     document = build_forecast(prices, live_price=args.live_price)
@@ -27,6 +28,15 @@ def main() -> int:
     for item in document["horizons"]:
         item["promotion"] = promotion_status(by_label.get(item["label"], []))
     path = write_forecast(document, args.out)
+    if args.events:
+        import json
+        from event_impact import apply_event_overlay
+
+        register = json.loads(Path(args.events).read_text(encoding="utf-8"))
+        if register.get("aggregate"):
+            overlay = apply_event_overlay(document, register["aggregate"])
+            (Path(args.out) / "latest_event_overlay.json").write_text(
+                json.dumps(overlay, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"Wrote {path} (experimental; paper only)")
     return 0
 

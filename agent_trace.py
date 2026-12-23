@@ -8,7 +8,7 @@ from typing import Any
 from research_signals import extract_signal_from_payload
 
 AGENT_ORDER = (
-    "Economist", "Data Engineer", "Quant Researcher", "Code Auditor",
+    "Economist", "Data Engineer", "Event Analyst", "Quant Researcher", "Code Auditor",
     "Professional Trader", "Risk Manager", "Devil's Advocate", "CIO",
 )
 TEXT_ALLOWED_AGENTS = {"Economist"}

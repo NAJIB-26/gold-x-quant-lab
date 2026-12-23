@@ -25,6 +25,22 @@ def _economist_payload():
     }
 
 
+def _event_payload(status="PASS"):
+    return {
+        "schema_version": "agent_payload_v1", "agent": "event_analyst", "status": status,
+        "summary": "Two gold drivers identified.",
+        "events": [{
+            "event_type": "CENTRAL_BANK", "title": "FOMC statement", "impact_coefficient": -0.3,
+            "volatility_adjustment_pct": 40, "horizon": "1w", "confidence": "medium",
+            "priced_in": "PARTIALLY_PRICED", "phase": "PRE_EVENT",
+            "rationale": "Policy-rate guidance may lift real yields.",
+            "source_ref": "fetch_scheduled_macro_events:FOMC",
+        }],
+        "metrics": {}, "evidence": [{"type": "tool_result", "description": "calendar", "path": None, "value": None}],
+        "blocking_reasons": [], "resource_requests": [],
+    }
+
+
 def _quant_payload():
     return {
         "schema_version": "agent_payload_v1", "agent": "quant_researcher", "status": "PASS",
@@ -73,15 +89,17 @@ class FakeCrew:
             raise RuntimeError("simulated provider failure gsk_abcdefghijklmnopqrstuvwxyz123456")
         gate = {
             "Agent 2": "DATA_GATE",
-            "Agent 4": "AUDIT_GATE",
-            "Agent 5": "TRADING_GATE",
-            "Agent 6": "RISK_GATE",
-            "Agent 7": "STRESS_GATE",
-            "Agent 8": "CIO_GATE",
+            "Agent 5": "AUDIT_GATE",
+            "Agent 6": "TRADING_GATE",
+            "Agent 7": "RISK_GATE",
+            "Agent 8": "STRESS_GATE",
+            "Agent 9": "CIO_GATE",
         }.get(role)
         if role == "Agent 1":
             payload = _economist_payload()
         elif role == "Agent 3":
+            payload = _event_payload()
+        elif role == "Agent 4":
             payload = _quant_payload()
         else:
             payload = {"summary": f"completed {role}"}
@@ -226,9 +244,9 @@ class CheckpointRunnerTests(unittest.TestCase):
                 resume_run_id="streamlit_test_run",
             )
             self.assertEqual("COMPLETED", second["status"])
-            self.assertEqual(8, FakeCrew.calls)  # the CIO stage is computed in code
+            self.assertEqual(9, FakeCrew.calls)  # the CIO stage is computed in code
             manifest = json.loads((root / "streamlit_test_run/run_manifest.json").read_text())
-            self.assertEqual(8, manifest["last_successful_task"])
+            self.assertEqual(9, manifest["last_successful_task"])
             self.assertFalse(manifest["resume_allowed"])
 
     def _truncated_data_engineer_crew(self, reply: str):
@@ -259,12 +277,12 @@ class CheckpointRunnerTests(unittest.TestCase):
             write_datasets(root)
             result = self._run_two_stages(crew, root, "streamlit_truncated_reply")
             gate = json.loads((root / "streamlit_truncated_reply/checkpoints/02_data_engineer.json").read_text())
-        # Stage 2 passed on computed facts; the run only stopped later (stage 3 reply is not a valid payload).
+        # Stage 2 passed on computed facts; the run only stopped later (stage 4 reply is not a valid payload; the advisory stage 3 is non-blocking).
         self.assertEqual("COMPLETED", gate["status"])
         self.assertEqual("PASS", gate["output"]["status"])
         self.assertEqual("DATA_GATE", gate["output"]["gate"])
         self.assertEqual(5, gate["output"]["metrics"]["datasets_ready"])
-        self.assertEqual(3, result["failed_stage"])
+        self.assertEqual(4, result["failed_stage"])
 
     def test_agent_cannot_pass_the_data_gate_for_data_that_is_missing(self):
         passing_reply = json.dumps({
@@ -397,15 +415,17 @@ class GateEnvelopeDefaultsTests(unittest.TestCase):
                 role = self.agent.role
                 if role == "Agent 1":
                     data = _economist_payload()
-                elif role == "Agent 5":
+                elif role == "Agent 6":
                     data = payload
                 else:
-                    data = {"schema_version": "1.0", "gate": {"Agent 4": "AUDIT_GATE"}.get(role, "X"),
+                    data = {"schema_version": "1.0", "gate": {"Agent 5": "AUDIT_GATE"}.get(role, "X"),
                             "status": "PASS", "generated_at_utc": "2026-12-16T00:00:00Z",
                             "run_id": "r", "summary": "ok", "metrics": {}, "thresholds": {},
                             "evidence": [{"type": "metric", "description": "m"}],
                             "blocking_reasons": [], "resource_requests": []}
                     if role == "Agent 3":
+                        data = _event_payload()
+                    if role == "Agent 4":
                         data = _quant_payload()
                 return SimpleNamespace(tasks_output=[SimpleNamespace(raw=json.dumps(data))])
 
@@ -493,3 +513,54 @@ class ForecastAnchorContextTests(unittest.TestCase):
         self.assertIn("UNVALIDATED", note)
         self.assertIn('"anchor"', note)
         self.assertIn('"p10"', note)
+
+
+class EventAnalystStageTests(unittest.TestCase):
+    def _run(self, event_reply, root, run_id):
+        class Crew:
+            def __init__(self, agents, tasks, **kwargs):
+                self.agent = agents[0]
+
+            def kickoff(self):
+                role = self.agent.role
+                if role == "Agent 1":
+                    data = _economist_payload()
+                elif role == "Agent 3":
+                    return SimpleNamespace(tasks_output=[SimpleNamespace(raw=event_reply)])
+                else:
+                    data = {"summary": "unparseable for later stages"}
+                return SimpleNamespace(tasks_output=[SimpleNamespace(raw=json.dumps(data))])
+
+        agents = {key: SimpleNamespace(role=f"Agent {i}") for i, key in enumerate(AGENT_KEYS, start=1)}
+        tasks = [SimpleNamespace(agent=agents[key], description=f"t{i}", context=[])
+                 for i, key in enumerate(AGENT_KEYS, start=1)]
+        write_datasets(root)
+        with patch("checkpoint_runner.Crew", Crew), \
+             patch("checkpoint_runner._materialize_datasets", return_value="Loaded: test."):
+            return run_checkpointed_crew(agents=agents, tasks=tasks, artifacts_root=root, run_id=run_id)
+
+    def test_valid_event_register_is_aggregated_and_saved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._run(json.dumps(_event_payload()), root, "streamlit_events")
+            checkpoint = json.loads((root / "streamlit_events/checkpoints/03_event_analyst.json").read_text())
+            register = json.loads((root / "streamlit_events/events/event_register.json").read_text())
+        self.assertEqual("PASS", checkpoint["output"]["status"])
+        self.assertEqual("UNVALIDATED", checkpoint["output"]["aggregate"]["evidence_status"])
+        self.assertGreater(register["aggregate"]["by_horizon"]["1w"]["vol_multiplier"], 1.0)
+
+    def test_invalid_or_failed_event_stage_does_not_stop_the_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = self._run("not json at all", root, "streamlit_events_bad")
+            checkpoint = json.loads((root / "streamlit_events_bad/checkpoints/03_event_analyst.json").read_text())
+        self.assertEqual("BLOCKED", checkpoint["output"]["status"])
+        self.assertEqual([], checkpoint["output"]["events"])
+        self.assertEqual(4, result["failed_stage"])  # the run continued to the quant stage
+
+    def test_equity_analysis_is_rejected_as_out_of_scope(self):
+        from agent_contracts import validate_non_gate_agent_payload
+        payload = _event_payload()
+        payload["events"][0]["title"] = "Tech stock earnings surprise"
+        errors = validate_non_gate_agent_payload("event_analyst", payload)
+        self.assertTrue(any("outside gold-price scope" in e for e in errors))
