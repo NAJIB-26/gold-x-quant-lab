@@ -557,12 +557,14 @@ def run_checkpointed_crew(
                     "blocking_reasons": [_redact(exc)[:300]], "resource_requests": [],
                     "aggregate": None,
                 }
+                # Keep the model's own reply for diagnosis, inside the structured record.
+                unavailable["metrics"] = {"raw_reply_excerpt": _redact(raw)[:400]}
                 checkpoint = {
                     "schema_version": "agent_checkpoint_v1", "run_id": run_id, "task_index": index,
                     "agent": getattr(agents[agent_key], "role", agent_key), "agent_key": agent_key,
                     "status": "COMPLETED", "generated_at_utc": _now(),
                     "input_fingerprint": input_fingerprint(fingerprint_root),
-                    "output": unavailable, "raw_output": _redact(raw)[:1500],
+                    "output": unavailable, "raw_output": json.dumps(unavailable, ensure_ascii=False),
                 }
                 _write_json(_checkpoint_path(run_root, index, agent_key), checkpoint)
                 checkpoints.append(checkpoint)
