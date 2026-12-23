@@ -147,7 +147,9 @@ title, impact_coefficient from -1.0 (bearish for gold) to +1.0 (bullish), volati
 high), a one-sentence rationale (under 200 characters) and source_ref naming the tool result used
 (e.g. "fetch_scheduled_macro_events:CPI"). Impact numbers are subjective and unvalidated: be modest.
 If every tool failed return status BLOCKED with blocking_reasons and an empty events list.
-Return exactly one JSON object:
+Every event object must contain EXACTLY these keys and no others (no id, category, date, impact):
+event_type, title, impact_coefficient, volatility_adjustment_pct, horizon, confidence, priced_in, phase,
+rationale, source_ref. Return exactly one JSON object:
 {{"schema_version":"agent_payload_v1","agent":"event_analyst","status":"PASS|BLOCKED|FAIL",
 "summary":"...","events":[{{"event_type":"...","title":"...","impact_coefficient":0.0,
 "volatility_adjustment_pct":0.0,"horizon":"1w","confidence":"low","priced_in":"PARTIALLY_PRICED",

@@ -516,7 +516,9 @@ class ForecastAnchorContextTests(unittest.TestCase):
 
 
 class EventAnalystStageTests(unittest.TestCase):
-    def _run(self, event_reply, root, run_id):
+    def _run(self, event_reply, root, run_id, retry_reply=None):
+        replies = [event_reply] + ([retry_reply] if retry_reply is not None else [event_reply])
+
         class Crew:
             def __init__(self, agents, tasks, **kwargs):
                 self.agent = agents[0]
@@ -526,7 +528,8 @@ class EventAnalystStageTests(unittest.TestCase):
                 if role == "Agent 1":
                     data = _economist_payload()
                 elif role == "Agent 3":
-                    return SimpleNamespace(tasks_output=[SimpleNamespace(raw=event_reply)])
+                    reply = replies.pop(0) if len(replies) > 1 else replies[0]
+                    return SimpleNamespace(tasks_output=[SimpleNamespace(raw=reply)])
                 else:
                     data = {"summary": "unparseable for later stages"}
                 return SimpleNamespace(tasks_output=[SimpleNamespace(raw=json.dumps(data))])
@@ -557,6 +560,25 @@ class EventAnalystStageTests(unittest.TestCase):
         self.assertEqual("BLOCKED", checkpoint["output"]["status"])
         self.assertEqual([], checkpoint["output"]["events"])
         self.assertEqual(4, result["failed_stage"])  # the run continued to the quant stage
+
+    def test_invented_schema_is_retried_with_errors_then_accepted(self):
+        bad = _event_payload()
+        bad["events"] = [{"id": "evt1", "title": "PCE", "category": "inflation", "date": "2026-12-23"}]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._run(json.dumps(bad), root, "streamlit_events_retry", retry_reply=json.dumps(_event_payload()))
+            checkpoint = json.loads((root / "streamlit_events_retry/checkpoints/03_event_analyst.json").read_text())
+        self.assertEqual("PASS", checkpoint["output"]["status"])
+
+    def test_persistently_invalid_event_schema_is_blocked_not_a_crash(self):
+        bad = _event_payload()
+        bad["events"] = [{"id": "evt1", "title": "PCE"}]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._run(json.dumps(bad), root, "streamlit_events_bad2")
+            checkpoint = json.loads((root / "streamlit_events_bad2/checkpoints/03_event_analyst.json").read_text())
+        self.assertEqual("BLOCKED", checkpoint["output"]["status"])
+        self.assertNotIn("'horizon'", checkpoint["output"]["blocking_reasons"])
 
     def test_equity_analysis_is_rejected_as_out_of_scope(self):
         from agent_contracts import validate_non_gate_agent_payload

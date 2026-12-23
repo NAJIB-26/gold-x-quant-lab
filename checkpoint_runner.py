@@ -440,7 +440,25 @@ def run_checkpointed_crew(
                     parsed = _parse_structured_json(raw, agent_key)
             if not isinstance(parsed, dict):
                 raise ResumeBlocked(f"{agent_key}: output must be a JSON object")
-            if agent_key in {"economist", "quant"}:
+            if agent_key == "event_analyst":
+                validation_errors = validate_non_gate_agent_payload(agent_key, parsed)
+                if validation_errors:
+                    # One bounded retry that quotes the exact schema errors; no loosening.
+                    retry_task = copy.copy(prepared_task)
+                    retry_task.description = (
+                        str(prepared_task.description)
+                        + "\n\nYour previous reply was rejected: " + "; ".join(validation_errors)[:600]
+                        + ". Use ONLY the exact field names of the schema above for each event "
+                        "(no id, category or date). Reply with ONE valid JSON object."
+                    )
+                    retry_result = Crew(
+                        agents=[agents[agent_key]], tasks=[retry_task],
+                        process=Process.sequential, verbose=True, memory=False,
+                    ).kickoff()
+                    retry_outputs = getattr(retry_result, "tasks_output", []) or []
+                    raw = _redact(getattr(retry_outputs[0], "raw", retry_result) if retry_outputs else retry_result)
+                    parsed = _parse_structured_json(raw, agent_key)
+            if agent_key in {"economist", "quant", "event_analyst"}:
                 validation_errors = validate_non_gate_agent_payload(agent_key, parsed)
                 if validation_errors:
                     raise ResumeBlocked(
