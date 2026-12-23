@@ -22,6 +22,7 @@ from gate_results import validate_gate_result
 AGENT_KEYS = (
     "economist",
     "data_engineer",
+    "event_analyst",
     "quant",
     "auditor",
     "trader",
@@ -29,6 +30,8 @@ AGENT_KEYS = (
     "devil",
     "cio",
 )
+# Agents whose failure must not stop the run: the event layer is advisory evidence, not a gate.
+NON_BLOCKING_AGENTS = {"event_analyst"}
 GATE_EXPECTATIONS = {
     "data_engineer": "DATA_GATE",
     "auditor": "AUDIT_GATE",
@@ -56,7 +59,7 @@ def _redact(value: Any) -> str:
 
 
 def _candidate_validation_errors(agent_key: str, payload: dict[str, Any]) -> list[str]:
-    if agent_key in {"economist", "quant"}:
+    if agent_key in {"economist", "quant", "event_analyst"}:
         return validate_non_gate_agent_payload(agent_key, payload)
     expected_gate = GATE_EXPECTATIONS.get(agent_key)
     if expected_gate:
@@ -384,9 +387,9 @@ def run_checkpointed_crew(
         try:
             reference = (
                 _reference_experiment_context(Path(fingerprint_root) / "input_data", run_root)
-                if index >= 3 else ""
+                if index >= 4 else ""
             )
-            if index >= 5:
+            if index >= 6:
                 reference += "\n\n" + _forecast_anchor_context(Path(fingerprint_root) / "input_data")
             prepared_task = _prepare_task(tasks[index - 1], checkpoints, reference)
             crew = Crew(
@@ -472,6 +475,11 @@ def run_checkpointed_crew(
                         f"{agent_key}: output failed {expected_gate} validation: "
                         + "; ".join(validation_errors)
                     )
+            if agent_key == "event_analyst" and parsed.get("status") == "PASS":
+                from event_impact import aggregate_events
+
+                parsed["aggregate"] = aggregate_events(parsed.get("events", []))
+                _write_json(run_root / "events" / "event_register.json", parsed)
             output: Any = parsed if parsed is not None else {"summary": raw, "output_kind": "text"}
             checkpoint = {
                 "schema_version": "agent_checkpoint_v1",
@@ -540,6 +548,33 @@ def run_checkpointed_crew(
                     "awaiting_data_input": True,
                 }
         except Exception as exc:
+            if agent_key in NON_BLOCKING_AGENTS:
+                # Advisory stage: record it as unavailable and keep going. Nothing is invented.
+                unavailable = {
+                    "schema_version": "agent_payload_v1", "agent": agent_key, "status": "BLOCKED",
+                    "summary": "Event layer unavailable for this run.", "events": [],
+                    "metrics": {}, "evidence": [],
+                    "blocking_reasons": [_redact(exc)[:300]], "resource_requests": [],
+                    "aggregate": None,
+                }
+                checkpoint = {
+                    "schema_version": "agent_checkpoint_v1", "run_id": run_id, "task_index": index,
+                    "agent": getattr(agents[agent_key], "role", agent_key), "agent_key": agent_key,
+                    "status": "COMPLETED", "generated_at_utc": _now(),
+                    "input_fingerprint": input_fingerprint(fingerprint_root),
+                    "output": unavailable, "raw_output": _redact(raw)[:1500],
+                }
+                _write_json(_checkpoint_path(run_root, index, agent_key), checkpoint)
+                checkpoints.append(checkpoint)
+                raw_outputs.append(checkpoint["raw_output"])
+                completed_count = index
+                manifest.update({
+                    "status": "RUNNING", "current_stage": index + 1, "last_successful_task": index,
+                    "completed_agents": [item["agent"] for item in checkpoints], "failed_agent": None,
+                    "input_fingerprint": input_fingerprint(fingerprint_root), "resume_allowed": True,
+                })
+                _write_manifest(run_root, manifest)
+                continue
             failure = {
                 "schema_version": "agent_checkpoint_v1",
                 "run_id": run_id,
