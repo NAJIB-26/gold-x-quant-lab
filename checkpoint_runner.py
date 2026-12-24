@@ -205,10 +205,28 @@ def _reference_experiment_context(input_root: Path, run_root: Path) -> str:
         }
         for crisis, grid in grids.items()
     }
+    from xgb_research import write_report as write_xgb_report
+
+    xgb = write_xgb_report(input_root, run_root / "model")
+    if xgb.get("status") == "COMPUTED":
+        strat = xgb["strategy_weekly_bets_net_of_7bps"]
+        xgb_summary = {
+            "status": "COMPUTED", "verdict": xgb["verdict"], "oos_period": xgb["oos_period"],
+            "oos_rows": xgb["oos_rows"], "brier_skill_vs_base_rate": round(xgb["brier_skill_vs_base_rate"], 4),
+            "folds_model_beats_base_rate": xgb["folds_model_beats_base_rate"],
+            "accuracy_model": round(xgb["accuracy_model"], 4), "up_rate_oos": round(xgb["up_rate_oos"], 4),
+            "sharpe_xgboost": round(strat["xgboost"]["annualized_sharpe"], 3),
+            "sharpe_momentum_reference": round(strat["momentum_20d_reference"]["annualized_sharpe"], 3),
+            "sharpe_buy_and_hold": round(strat["buy_and_hold"]["annualized_sharpe"], 3),
+        }
+    else:
+        xgb_summary = {"status": "BLOCKED", "blocking_reason": xgb.get("blocking_reason")}
     return (
         "ORCHESTRATOR-COMPUTED REFERENCE EXPERIMENT (deterministic, executed by backtest.py; "
-        "cite these values, do not recompute or invent others). The XGBoost experiment is NOT "
-        "executed in this run; treat it only as proposed future work.\n"
+        "cite these values, do not recompute or invent others).\n"
+        "ORCHESTRATOR-COMPUTED XGBOOST EXPERIMENT (xgb_research.py, purged walk-forward, file "
+        "model/xgb_report.json; paper-only, UNVALIDATED; cite as is): "
+        + json.dumps(xgb_summary, ensure_ascii=False, sort_keys=True) + "\n"
         "Strategy code:\n" + REFERENCE_STRATEGY_CODE + "\n"
         "Report files: backtest/crisis_2008.json, backtest/crisis_2020.json, backtest/crisis_sensitivity.json\n"
         + json.dumps(reports, ensure_ascii=False, sort_keys=True)
