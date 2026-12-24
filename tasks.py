@@ -181,7 +181,8 @@ backtest.py) and appends its code and computed 2008/2020 crisis reports to this 
 run code. Your job: (1) describe that reference experiment as the executable experiment of this
 run (method, target, horizon, validation plan, limitations), (2) cite only the supplied computed
 metrics as evidence (status, period, observations, net/gross return, max drawdown, costs), and
-(3) list any XGBoost design as proposed future work, never as completed. If the supplied reports
+(3) report the orchestrator-computed XGBoost experiment (purged walk-forward) exactly as supplied,
+including a NO_EDGE_DEMONSTRATED verdict; never claim an edge it did not show. If the supplied reports
 are BLOCKED or absent, return BLOCKED with a resource request. Set status=PASS only when both
 crisis reports are COMPUTED and you cite their numbers. Never invent metrics or claim execution.
 code_or_artifact must name the reference strategy and report paths.
