@@ -72,6 +72,22 @@ class MarketExpectationsTests(unittest.TestCase):
             self.assertIn("error", et.market_expectations())
 
 
+class ArchiveExpectationsTests(unittest.TestCase):
+    def test_archived_series_are_read_from_disk_without_live_requests(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            for sid in ("DGS2", "DFII10", "T10YIE"):
+                rows = "\n".join(f"2026-11-{d:02d},{2 + d / 10}" for d in range(1, 29))
+                (Path(directory) / f"{sid}.csv").write_text("date,value\n" + rows + "\n")
+            with patch.dict("os.environ", {"FRED_API_KEY": ""}), patch("requests.get", side_effect=AssertionError("no live call")):
+                out = et.market_expectations(input_dir=directory)
+        self.assertEqual("verified_archive", out["series"]["DGS2"]["source"])
+        self.assertAlmostEqual(0.5, out["series"]["DGS2"]["change_5_sessions"], places=3)
+        self.assertAlmostEqual(2.0, out["series"]["T10YIE"]["change_20_sessions"], places=3)
+        self.assertTrue(any("VIXCLS" in e for e in out["errors"]))  # VIX is not archived
+
+
 class EventImpactTests(unittest.TestCase):
     EVENTS = [
         {"event_type": "CENTRAL_BANK", "title": "x", "impact_coefficient": -0.5, "volatility_adjustment_pct": 60,
@@ -128,3 +144,20 @@ class PricedInTests(unittest.TestCase):
         self.assertLess(abs(priced["net_impact"]), abs(fresh["net_impact"]) / 3)
         self.assertEqual(fresh["vol_multiplier"], priced["vol_multiplier"])  # uncertainty is not discounted
         self.assertLess(post["vol_multiplier"], fresh["vol_multiplier"])
+
+
+class LatestEventAggregateTests(unittest.TestCase):
+    def test_only_pass_registers_with_aggregate_are_used(self):
+        import json, tempfile, os, time
+        from pathlib import Path
+        from forecast_ui import latest_event_aggregate
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, status, agg, age in (("run_old", "PASS", {"by_horizon": {}}, 100), ("run_new", "BLOCKED", None, 0)):
+                f = root / "checkpoints" / name / "events" / "event_register.json"
+                f.parent.mkdir(parents=True)
+                f.write_text(json.dumps({"status": status, "aggregate": agg}))
+                os.utime(f, (time.time() - age, time.time() - age))
+            found = latest_event_aggregate(root)
+            self.assertEqual("run_old", found[1])
+            self.assertIsNone(latest_event_aggregate(root / "empty"))

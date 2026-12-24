@@ -131,8 +131,8 @@ fails, say which one and stop.
     )
     t_events = Task(
         description=f"""{NON_GATE_JSON_RULES}{COMPACT_RULE}
-You are the gold-only event monitor. Use fetch_scheduled_macro_events, fetch_policy_and_macro_snapshot,
-fetch_market_expectations and fetch_geopolitical_headlines (call each once).
+You are the gold-only event monitor. The orchestrator has already fetched your evidence (calendar, macro
+snapshot, market expectations, headlines) and appends it at the end of this task; do not call tools.
 Markets price expectations before events happen: impact_coefficient is the expected SURPRISE versus what
 is already priced in (use the 2y yield, real yield, breakeven and VIX moves as evidence), not the event
 itself. Set priced_in to NOT_PRICED, PARTIALLY_PRICED (|impact| at most 0.5) or FULLY_PRICED (|impact| at
