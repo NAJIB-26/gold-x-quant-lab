@@ -25,7 +25,7 @@ and evidence-backed reasons only.
 SIGNAL_CONTRACT = """
 If you form a trading view, include exactly one complete optional
 metrics.experimental_signal object with this contract:
-{"action":"BUY|SELL|HOLD|REDUCE|NO_ACTION","horizon":"...",
+{"action":"BUY|SELL|HOLD|REDUCE|NO_ACTION","horizon":"1d|1w|1m|3m|6m|12m",
 "anchor_date":"YYYY-MM-DD","anchor_price":0.0,
 "expected_range":{"low":0.0,"high":0.0},"entry_price":0.0,
 "take_profit":0.0,"stop_loss":0.0,"agent_confidence":0.0,
