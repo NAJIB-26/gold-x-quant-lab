@@ -756,7 +756,7 @@ if start_run or resume_run:
     selected_controls = st.session_state["control_config"]
     resume_id = str(resume_candidate.get("run_id")) if resume_run and resume_candidate else None
     run_id = resume_id or datetime.now(timezone.utc).strftime("streamlit_%Y%m%dT%H%M%S%fZ")
-    with st.spinner("Running checkpointed eight-agent workflow…"):
+    with st.spinner("Running checkpointed nine-agent workflow…"):
         try:
             apply_model_config(selected_controls)
             agents = build_agents()

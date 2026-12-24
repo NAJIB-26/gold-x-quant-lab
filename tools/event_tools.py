@@ -141,18 +141,50 @@ def policy_and_macro_snapshot(series_ids: list[str] | None = None, *, today: dat
     return {"series": out, "errors": errors}
 
 
-def market_expectations(*, today: date | None = None) -> dict[str, Any]:
+def _archive_series(input_dir: Any, series_id: str) -> list[tuple[str, float]]:
+    """Read a verified archive CSV (date,value); empty list if absent or unusable."""
+    import csv
+    from pathlib import Path
+
+    path = Path(input_dir) / f"{series_id}.csv"
+    try:
+        with path.open(newline="", encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+    except OSError:
+        return []
+    values: list[tuple[str, float]] = []
+    for row in rows:
+        try:
+            values.append((row["date"], float(row["value"])))
+        except (KeyError, ValueError, TypeError):
+            continue
+    return sorted(values)
+
+
+def market_expectations(*, today: date | None = None, input_dir: Any = None) -> dict[str, Any]:
     """What markets already price: recent moves in 2y yield, real yield, breakevens and VIX.
 
     A large move in the days before a scheduled event is evidence that it is (partly) priced in.
     """
     key = _fred_key()
-    if not key:
-        return {"error": "FRED_API_KEY is not configured", "series": {}}
     today = today or datetime.now(timezone.utc).date()
     out: dict[str, Any] = {}
     errors: list[str] = []
     for series_id, description in EXPECTATION_SERIES.items():
+        archived = _archive_series(input_dir, series_id) if input_dir else []
+        if len(archived) > 20:
+            # Already verified and archived: no live request needed.
+            latest = archived[-1]
+            out[series_id] = {
+                "description": description, "source": "verified_archive", "latest_date": latest[0],
+                "latest": latest[1],
+                "change_5_sessions": round(latest[1] - archived[-6][1], 4),
+                "change_20_sessions": round(latest[1] - archived[-21][1], 4),
+            }
+            continue
+        if not key:
+            errors.append(f"{series_id}: FRED_API_KEY is not configured and no archive file")
+            continue
         try:
             observations = _get_json(f"{FRED_BASE}/series/observations", {
                 "series_id": series_id, "api_key": key, "file_type": "json",
@@ -175,10 +207,13 @@ def market_expectations(*, today: date | None = None) -> dict[str, Any]:
         def change(sessions: int) -> float | None:
             return round(latest[1] - values[-1 - sessions][1], 4) if len(values) > sessions else None
 
-        out[series_id] = {"description": description, "latest_date": latest[0], "latest": latest[1],
+        out[series_id] = {"description": description, "source": "fred_live", "latest_date": latest[0], "latest": latest[1],
                           "change_5_sessions": change(5), "change_20_sessions": change(20)}
-    return {"series": out, "errors": errors,
+    result = {"series": out, "errors": errors,
             "note": "Policy-futures (fed funds, CME FedWatch) and gold CVOL are not available here."}
+    if not out:
+        result["error"] = "no expectation series available"
+    return result
 
 
 def geopolitical_headlines(timespan: str = "24h", query: str | None = None) -> dict[str, Any]:

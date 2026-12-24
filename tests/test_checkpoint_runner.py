@@ -599,3 +599,42 @@ class EventAnalystTraceTests(unittest.TestCase):
         record = trace["agents"][2]
         self.assertEqual("Event Analyst", record["agent"])
         self.assertNotEqual("UNSTRUCTURED_OUTPUT", record["decision"])
+
+
+class GateIndexTests(unittest.TestCase):
+    def test_main_gate_indices_follow_agent_order(self):
+        import main
+        from checkpoint_runner import AGENT_KEYS
+        expected = {"DATA_GATE": "data_engineer", "AUDIT_GATE": "auditor", "TRADING_GATE": "trader",
+                    "RISK_GATE": "risk", "STRESS_GATE": "devil"}
+        self.assertEqual({g: AGENT_KEYS.index(k) for g, k in expected.items()}, main.GATE_TASK_INDEX)
+        self.assertEqual(4, main.GATE_TASK_INDEX["AUDIT_GATE"])  # Quant (3) sits before the Auditor
+
+
+class EventEvidenceContextTests(unittest.TestCase):
+    def test_evidence_is_fetched_once_by_code_and_marked_untrusted(self):
+        import checkpoint_runner as cr
+        _EVIDENCE_PATCH.stop()
+        self.addCleanup(_EVIDENCE_PATCH.start)
+        with patch("tools.event_tools.scheduled_macro_events", return_value={"events": []}), \
+             patch("tools.event_tools.policy_and_macro_snapshot", return_value={"series": {}}), \
+             patch("tools.event_tools.market_expectations", return_value={"series": {"DGS2": {}}}), \
+             patch("tools.event_tools.geopolitical_headlines", return_value={"headlines": ["x"]}):
+            text = cr._event_evidence_context(Path("."))
+        self.assertIn("UNTRUSTED", text)
+        for name in ("fetch_scheduled_macro_events", "fetch_market_expectations", "fetch_geopolitical_headlines"):
+            self.assertIn(name, text)
+
+
+_EVIDENCE_PATCH = None
+
+
+def setUpModule():
+    # Stage tests must never touch the network for event evidence.
+    global _EVIDENCE_PATCH
+    _EVIDENCE_PATCH = patch("checkpoint_runner._event_evidence_context", return_value="EVIDENCE")
+    _EVIDENCE_PATCH.start()
+
+
+def tearDownModule():
+    _EVIDENCE_PATCH.stop()

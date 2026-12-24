@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 from agents import build_agents
 from agent_trace import build_agent_trace
 from backtest import run_crisis_backtest_reports
-from checkpoint_runner import run_checkpointed_crew
+from checkpoint_runner import AGENT_KEYS, GATE_EXPECTATIONS, run_checkpointed_crew
 from gate_results import (
     Evidence,
     GateResult,
@@ -31,12 +31,11 @@ from tasks import build_tasks
 
 REQUIRED_DATA_ENV = ("FRED_API_KEY", "TWELVE_DATA_API_KEY")
 REQUIRED_GATES = ("DATA_GATE", "AUDIT_GATE", "TRADING_GATE", "RISK_GATE", "STRESS_GATE")
+# Derived from the runner's agent order so inserting an agent can never shift the gate lookup.
 GATE_TASK_INDEX = {
-    "DATA_GATE": 1,
-    "AUDIT_GATE": 3,
-    "TRADING_GATE": 4,
-    "RISK_GATE": 5,
-    "STRESS_GATE": 6,
+    gate: AGENT_KEYS.index(agent_key)
+    for agent_key, gate in GATE_EXPECTATIONS.items()
+    if gate != "CIO_GATE"
 }
 
 

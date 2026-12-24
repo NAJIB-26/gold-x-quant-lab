@@ -37,6 +37,26 @@ def forecast_table(document: dict) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def latest_event_aggregate(artifacts_root: Path) -> tuple[dict, str] | None:
+    """Newest saved event register that carries an aggregate (PASS only), with its run id."""
+    import json
+
+    candidates = []
+    for path in Path(artifacts_root).glob("checkpoints/*/events/event_register.json"):
+        try:
+            candidates.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    for _, path in sorted(candidates, reverse=True):
+        try:
+            register = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if register.get("status") == "PASS" and isinstance(register.get("aggregate"), dict):
+            return register["aggregate"], path.parents[1].name
+    return None
+
+
 def render_forecast_tab(input_dir: Path) -> None:
     st.subheader("Price Forecasts — Probabilistic Fan (Experimental)")
     st.error(BANNER)
@@ -58,6 +78,17 @@ def render_forecast_tab(input_dir: Path) -> None:
     anchor = document["anchor"]
     st.caption(f"آخر إغلاق موثق: {anchor['date']} · ${anchor['close']:,.2f}. الوسيط يساوي السعر الحالي: لا توجد ميزة مثبتة في توقع الاتجاه.")
     st.dataframe(forecast_table(document), use_container_width=True, hide_index=True)
+    found = latest_event_aggregate(Path(input_dir).parent)
+    if found and st.checkbox(
+        "إظهار مروحة معدّلة بتقلب الأحداث (تجريبي؛ الوسيط لا يتحرك أبداً ولا تُسجَّل)", key="fc_event_overlay"
+    ):
+        from event_impact import apply_event_overlay
+
+        overlay = apply_event_overlay(document, found[0])
+        st.caption(f"سجل الأحداث من التشغيل {found[1]} — تقدير ذاتي غير متحقَّق منه، يوسّع المروحة فقط.")
+        table = forecast_table(overlay)
+        table.insert(1, "مضاعف التقلب", [h["event_overlay"]["vol_multiplier"] for h in overlay["horizons"]])
+        st.dataframe(table, use_container_width=True, hide_index=True)
     chart = pd.DataFrame({
         item["label"]: {name: item["quantile_prices"][name] for name in ("p10", "p25", "p50", "p75", "p90")}
         for item in document["horizons"]
