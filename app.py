@@ -395,6 +395,34 @@ def _render_market_dashboard_content() -> None:
             st.caption(f"المصدر: {item['source_label']} · {series_id} · آخر مشاهدة: {item['date']} · {len(history):,} مشاهدة تاريخية")
 
 
+def _render_paper_result() -> None:
+    """Show the newest shadow paper run (risk decisions and simulated outcome)."""
+    candidates = sorted(ARTIFACTS_ROOT.glob("streamlit_*/paper/paper_result.json"), key=lambda p: p.stat().st_mtime)
+    if not candidates:
+        return
+    try:
+        result = json.loads(candidates[-1].read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    st.divider()
+    st.subheader("Paper Execution (Shadow)")
+    st.error(result.get("notice", "مخرجات المختبر تجريبية للاختبار فقط"))
+    st.caption(
+        f"التشغيل {result.get('run_id')} · القرار: {result.get('cio_decision')} · "
+        f"معتمد من CIO: {result.get('approved_by_cio')} · الحالة: {result.get('status')}"
+    )
+    if result.get("capital"):
+        st.write(result["capital"])
+    if result.get("risk_decisions"):
+        st.dataframe(
+            [{"signal": r["signal_id"], "risk_status": r["status"], "blockers": "; ".join(r["blocking_reasons"])}
+             for r in result["risk_decisions"]],
+            use_container_width=True, hide_index=True,
+        )
+    if result.get("metrics"):
+        st.write(result["metrics"])
+
+
 def _persist_streamlit_run(
     run_id: str,
     *,
@@ -805,6 +833,16 @@ if start_run or resume_run:
                     else None
                 ),
             )
+            try:
+                from paper_pipeline import run_paper_pipeline
+
+                cio_cp = next((c for c in runner_result["checkpoints"] if c.get("agent_key") == "cio"), None)
+                run_paper_pipeline(
+                    trace, ARTIFACTS_ROOT / "input_data" / "XAU_USD.csv", run_root / "paper", run_id=run_id,
+                    cio_status=(cio_cp or {}).get("output", {}).get("status"),
+                )
+            except Exception as paper_error:  # shadow paper run must never break the research run
+                st.caption(f"Paper pipeline skipped: {type(paper_error).__name__}")
             if runner_result.get("failed_agent"):
                 st.error(
                     f"Run stopped at {runner_result['failed_agent']} (stage {runner_result.get('failed_stage')}). "
@@ -943,6 +981,7 @@ with signals_tab:
                 st.markdown("**حالة استخراج الإشارة**")
                 st.json(agent_item.get("signal_extraction") or {"status": "not_recorded"})
 
+    _render_paper_result()
     st.divider()
     st.subheader("Structured Experimental Signals")
     signals = [

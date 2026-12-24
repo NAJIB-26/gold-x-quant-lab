@@ -248,6 +248,16 @@ def main() -> int:
     # CIO is calculated from validated files, not from an LLM's prose or status claim.
     cio = calculate_cio_decision(gates)
     save_gate_result(cio, gate_dir)
+    try:
+        # Shadow paper run of any experimental signals; labelled with the CIO decision.
+        from paper_pipeline import run_paper_pipeline
+
+        run_paper_pipeline(
+            json.loads(agent_trace_path.read_text(encoding="utf-8")), price_file,
+            Path("artifacts") / run_id / "paper", run_id=run_id, cio_status=cio.status,
+        )
+    except Exception as exc:  # must never break the research run
+        print(f"Paper pipeline skipped: {type(exc).__name__}: {exc}")
     gate_paths = {
         gate: str(gate_dir / f"{gate.lower()}.json")
         for gate in (*REQUIRED_GATES, "CIO_GATE")
