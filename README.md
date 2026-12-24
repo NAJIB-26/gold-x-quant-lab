@@ -324,3 +324,6 @@ Its contracts are defined in
 and [`schemas/daily_report.schema.json`](schemas/daily_report.schema.json).
 Reports fail closed on stale or invalid inputs, preserve revisions, and cannot
 change the deterministic CIO gate or submit live orders.
+
+## Paper execution (shadow mode) and drawdown limits
+After every run, experimental signals go through `paper_pipeline.py`: paper risk engine (sizing, limits) then the close-only paper execution engine, with a hash-chained ledger in `artifacts/<run>/paper/`. It runs even when the CIO says NO_GO (paper trades risk nothing and are how signals earn evidence) but every result carries `cio_decision` and `approved_by_cio`. Two drawdown limits exist on purpose: 15% is what the research RISK_GATE tolerates for approval; 10% is the paper account's kill-switch, strictly tighter, so the account halts before the research limit would be breached (a test enforces this).
