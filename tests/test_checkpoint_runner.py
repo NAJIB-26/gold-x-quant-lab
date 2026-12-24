@@ -350,7 +350,6 @@ class ReferenceExperimentContextTests(unittest.TestCase):
             text = _reference_experiment_context(Path(tmp) / "none", Path(tmp) / "run")
             self.assertIn("BLOCKED", text)
             self.assertIn("XGBOOST EXPERIMENT", text)
-        self.assertIn("BLOCKED", text)
             self.assertTrue((Path(tmp) / "run" / "backtest" / "crisis_2008.json").exists())
 
     def test_computed_reports_are_embedded(self):
