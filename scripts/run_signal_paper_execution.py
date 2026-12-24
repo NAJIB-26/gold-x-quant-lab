@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
 from decision_policy import decision_from_research_signal
 from paper_execution import execute_decision
 
-HORIZON_BARS = {"daily": 1, "monthly": 21, "3m": 63, "6m": 126, "12m": 252}
+from paper_execution_engine import HORIZON_BARS, normalize_horizon
 
 
 def _signals(path: Path) -> list[dict]:
@@ -38,7 +38,7 @@ def main() -> None:
     prices = pd.read_csv(args.prices)
     results = []
     for signal in _signals(Path(args.signals)):
-        horizon = str(signal.get("horizon", ""))
+        horizon = normalize_horizon(signal.get("horizon"))
         if horizon not in HORIZON_BARS:
             results.append({"signal_id": signal.get("signal_id"), "status": "BLOCKED", "reason": "unsupported horizon"})
             continue

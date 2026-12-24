@@ -71,3 +71,17 @@ class PaperPipelineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HorizonAliasTests(unittest.TestCase):
+    def test_forecast_style_horizon_labels_are_accepted_not_blocked(self):
+        for label, bars in (("1m", 21), ("1d", 1), ("1w", 5), ("12m", 252)):
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                _prices(root / "p.csv")
+                trace = {"agents": [{"experimental_signal": _signal(horizon=label)}]}
+                result = run_paper_pipeline(trace, root / "p.csv", root / "o", run_id="r", cio_status="NO_GO")
+                self.assertEqual(1, len(result["results"]), label)
+                self.assertNotIn("unsupported horizon", json.dumps(result), label)
+        from paper_execution_engine import HORIZON_BARS, normalize_horizon
+        self.assertEqual(21, HORIZON_BARS[normalize_horizon("1M")])

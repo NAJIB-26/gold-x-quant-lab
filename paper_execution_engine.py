@@ -13,7 +13,17 @@ from paper_execution_ledger import PaperExecutionLedger
 from paper_execution_models import PaperExecutionRun, PaperSettlement
 
 
-HORIZON_BARS = {"daily": 1, "monthly": 21, "3m": 63, "6m": 126, "12m": 252}
+HORIZON_BARS = {"daily": 1, "weekly": 5, "monthly": 21, "3m": 63, "6m": 126, "12m": 252}
+# Agents and the forecast engine label horizons 1d/1w/1m/3m/6m/12m; map them to engine names.
+HORIZON_ALIASES = {
+    "1d": "daily", "1w": "weekly", "5d": "weekly", "1m": "monthly", "month": "monthly",
+    "quarterly": "3m", "semiannual": "6m", "annual": "12m", "1y": "12m", "yearly": "12m",
+}
+
+
+def normalize_horizon(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    return HORIZON_ALIASES.get(text, text)
 
 
 def stable_hash(value: Any) -> str:
@@ -72,7 +82,7 @@ class PaperExecutionEngine:
                 self.ledger.append(run_id=run_id, entity_id=signal_id, event_type="DUPLICATE", payload={"reason": "signal already accepted"})
                 continue
             try:
-                horizon = str(signal.get("horizon", ""))
+                horizon = normalize_horizon(signal.get("horizon"))
                 if horizon not in HORIZON_BARS:
                     raise ValueError("unsupported horizon")
                 if signal.get("paper_only") is not True or signal.get("live_execution_allowed") is not False:
