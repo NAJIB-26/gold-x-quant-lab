@@ -982,6 +982,10 @@ with signals_tab:
                 st.json(agent_item.get("signal_extraction") or {"status": "not_recorded"})
 
     _render_paper_result()
+    from research_reports_ui import render_research_reports
+
+    st.divider()
+    render_research_reports(ARTIFACTS_ROOT)
     st.divider()
     st.subheader("Structured Experimental Signals")
     signals = [

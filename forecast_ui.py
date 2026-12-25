@@ -41,19 +41,16 @@ def latest_event_aggregate(artifacts_root: Path) -> tuple[dict, str] | None:
     """Newest saved event register that carries an aggregate (PASS only), with its run id."""
     import json
 
-    candidates = []
-    for path in Path(artifacts_root).glob("checkpoints/*/events/event_register.json"):
-        try:
-            candidates.append((path.stat().st_mtime, path))
-        except OSError:
-            continue
-    for _, path in sorted(candidates, reverse=True):
+    from research_reports_ui import run_dirs
+
+    for run_dir in run_dirs(Path(artifacts_root)):
+        path = run_dir / "events" / "event_register.json"
         try:
             register = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
         if register.get("status") == "PASS" and isinstance(register.get("aggregate"), dict):
-            return register["aggregate"], path.parents[1].name
+            return register["aggregate"], run_dir.name
     return None
 
 

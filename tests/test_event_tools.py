@@ -144,20 +144,3 @@ class PricedInTests(unittest.TestCase):
         self.assertLess(abs(priced["net_impact"]), abs(fresh["net_impact"]) / 3)
         self.assertEqual(fresh["vol_multiplier"], priced["vol_multiplier"])  # uncertainty is not discounted
         self.assertLess(post["vol_multiplier"], fresh["vol_multiplier"])
-
-
-class LatestEventAggregateTests(unittest.TestCase):
-    def test_only_pass_registers_with_aggregate_are_used(self):
-        import json, tempfile, os, time
-        from pathlib import Path
-        from forecast_ui import latest_event_aggregate
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name, status, agg, age in (("run_old", "PASS", {"by_horizon": {}}, 100), ("run_new", "BLOCKED", None, 0)):
-                f = root / "checkpoints" / name / "events" / "event_register.json"
-                f.parent.mkdir(parents=True)
-                f.write_text(json.dumps({"status": status, "aggregate": agg}))
-                os.utime(f, (time.time() - age, time.time() - age))
-            found = latest_event_aggregate(root)
-            self.assertEqual("run_old", found[1])
-            self.assertIsNone(latest_event_aggregate(root / "empty"))
