@@ -130,6 +130,42 @@ def _strategy_stats(position: np.ndarray, fwd: np.ndarray, cost_bps: float) -> d
             "annualized_sharpe": sharpe, "max_drawdown_pct": drawdown}
 
 
+def collect_oof(usable: pd.DataFrame, splits) -> dict[str, Any]:
+    """Out-of-fold predictions over the purged walk-forward splits (shared with system_evaluation)."""
+    x = usable[list(FEATURES)].to_numpy(float)
+    y, fwd = usable["label"].to_numpy(float), usable["fwd_return"].to_numpy(float)
+    mom_sign = np.sign(usable["ret_20"].to_numpy(float))
+    folds, p_all, y_all, fwd_all, base_all, mom_all, idx_all = [], [], [], [], [], [], []
+    for train_idx, test_idx in splits:
+        model = _model().fit(x[train_idx], y[train_idx])
+        p = model.predict_proba(x[test_idx])[:, 1]
+        prior = float(y[train_idx].mean())  # baseline: always predict the training base rate
+        yt = y[test_idx]
+        folds.append({
+            "train_rows": int(len(train_idx)), "test_rows": int(len(test_idx)),
+            "test_start": str(usable.index[test_idx[0]].date()), "test_end": str(usable.index[test_idx[-1]].date()),
+            "brier_model": _brier(p, yt), "brier_base_rate": _brier(np.full_like(p, prior), yt),
+            "accuracy_model": float(np.mean((p > 0.5) == (yt > 0.5))),
+            "accuracy_base_rate": float(np.mean((prior > 0.5) == (yt > 0.5))),
+        })
+        p_all.append(p); y_all.append(yt); fwd_all.append(fwd[test_idx])
+        base_all.append(np.full_like(p, prior)); mom_all.append(mom_sign[test_idx])
+        idx_all.append(usable.index[test_idx])
+    return {
+        "folds": folds, "p": np.concatenate(p_all), "y": np.concatenate(y_all), "fwd": np.concatenate(fwd_all),
+        "prior": np.concatenate(base_all), "mom": np.concatenate(mom_all),
+        "dates": pd.DatetimeIndex(np.concatenate([i.values for i in idx_all])),
+    }
+
+
+def prepare_usable(input_dir: str | Path) -> tuple[pd.DataFrame, list]:
+    root = Path(input_dir)
+    gold = _read_gold(root / "XAU_USD.csv")
+    fred = {name: _read_fred(root / f"{name}.csv") for name in FRED_SERIES}
+    usable = build_dataset(gold, fred).dropna(subset=list(FEATURES) + ["label"]).copy()
+    return usable, list(purged_walk_forward_splits(len(usable)))
+
+
 def run_experiment(input_dir: str | Path) -> dict[str, Any]:
     root = Path(input_dir)
     base: dict[str, Any] = {
@@ -151,25 +187,9 @@ def run_experiment(input_dir: str | Path) -> dict[str, Any]:
     if not splits:
         return {**base, "status": "BLOCKED", "blocking_reason": "no valid walk-forward split"}
 
-    x, y, fwd = usable[list(FEATURES)].to_numpy(float), usable["label"].to_numpy(float), usable["fwd_return"].to_numpy(float)
-    mom_sign = np.sign(usable["ret_20"].to_numpy(float))
-    folds, p_all, y_all, fwd_all, base_all, mom_all = [], [], [], [], [], []
-    for train_idx, test_idx in splits:
-        model = _model().fit(x[train_idx], y[train_idx])
-        p = model.predict_proba(x[test_idx])[:, 1]
-        prior = float(y[train_idx].mean())  # baseline: always predict the training base rate
-        yt = y[test_idx]
-        folds.append({
-            "train_rows": int(len(train_idx)), "test_rows": int(len(test_idx)),
-            "test_start": str(usable.index[test_idx[0]].date()), "test_end": str(usable.index[test_idx[-1]].date()),
-            "brier_model": _brier(p, yt), "brier_base_rate": _brier(np.full_like(p, prior), yt),
-            "accuracy_model": float(np.mean((p > 0.5) == (yt > 0.5))),
-            "accuracy_base_rate": float(np.mean((prior > 0.5) == (yt > 0.5))),
-        })
-        p_all.append(p); y_all.append(yt); fwd_all.append(fwd[test_idx])
-        base_all.append(np.full_like(p, prior)); mom_all.append(mom_sign[test_idx])
-    p, yt, fw = np.concatenate(p_all), np.concatenate(y_all), np.concatenate(fwd_all)
-    prior, mom = np.concatenate(base_all), np.concatenate(mom_all)
+    oof = collect_oof(usable, splits)
+    folds, p, yt, fw = oof["folds"], oof["p"], oof["y"], oof["fwd"]
+    prior, mom = oof["prior"], oof["mom"]
     skill = 1 - _brier(p, yt) / _brier(prior, yt)
     folds_better = sum(1 for f in folds if f["brier_model"] < f["brier_base_rate"])
     model_stats = _strategy_stats(np.where(p > 0.5, 1.0, -1.0), fw, COST_BPS)
