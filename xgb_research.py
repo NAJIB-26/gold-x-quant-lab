@@ -130,9 +130,9 @@ def _strategy_stats(position: np.ndarray, fwd: np.ndarray, cost_bps: float) -> d
             "annualized_sharpe": sharpe, "max_drawdown_pct": drawdown}
 
 
-def collect_oof(usable: pd.DataFrame, splits) -> dict[str, Any]:
+def collect_oof(usable: pd.DataFrame, splits, features: tuple[str, ...] = FEATURES) -> dict[str, Any]:
     """Out-of-fold predictions over the purged walk-forward splits (shared with system_evaluation)."""
-    x = usable[list(FEATURES)].to_numpy(float)
+    x = usable[list(features)].to_numpy(float)
     y, fwd = usable["label"].to_numpy(float), usable["fwd_return"].to_numpy(float)
     mom_sign = np.sign(usable["ret_20"].to_numpy(float))
     folds, p_all, y_all, fwd_all, base_all, mom_all, idx_all = [], [], [], [], [], [], []
