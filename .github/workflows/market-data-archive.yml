@@ -69,6 +69,32 @@ jobs:
       - name: Bootstrap or append verified observations
         run: python scripts/update_market_archive.py --mode "$ARCHIVE_MODE"
 
+  update-extra-series:
+    # Optional research series (dollar, VIX, EUR/USD, silver, USD/JPY, CFTC gold positioning).
+    # Independent of the core archive: skipped series are reported, never fatal, and this job
+    # cannot block update-archive or publish-forecasts. Free Twelve Data plan: calls are paced.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    env:
+      FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+      TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+      ARCHIVE_STORE_GITHUB_TOKEN: ${{ secrets.ARCHIVE_STORE_GITHUB_TOKEN || secrets.AUDIT_STORE_GITHUB_TOKEN }}
+      ARCHIVE_STORE_GITHUB_REPO: NAJIB-26/gold-x-quant-lab-audit
+      ARCHIVE_STORE_GITHUB_BRANCH: main
+      ARCHIVE_STORE_MARKET_DATA_ROOT: verified-market-data
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install minimal updater dependency
+        run: python -m pip install requests==2.34.2
+      - name: Fetch optional series (SKIPPED entries are expected if the plan lacks a symbol)
+        run: python scripts/update_extra_series.py
+
   publish-forecasts:
     # Runs after the archive update: logs today's experimental forecasts, resolves matured ones
     # against realized closes and commits the accuracy database to the private archive.

@@ -144,8 +144,12 @@ TWELVE_RECENT_BARS = 60
 TWELVE_CHUNK_DAYS = 365
 
 
-def _twelve_params(start: date | None, end: date | None, api_key: str, outputsize: int | None) -> dict[str, Any]:
-    params: dict[str, Any] = {"symbol": TWELVE_SYMBOL, "interval": "1day", "format": "JSON", "apikey": api_key}
+TWELVE_PAUSE_SECONDS = 0.0  # extras job raises this to respect the free plan's per-minute credits
+
+
+def _twelve_params(start: date | None, end: date | None, api_key: str, outputsize: int | None,
+                   symbol: str = TWELVE_SYMBOL) -> dict[str, Any]:
+    params: dict[str, Any] = {"symbol": symbol, "interval": "1day", "format": "JSON", "apikey": api_key}
     if outputsize is not None:
         params["outputsize"] = outputsize  # recent bars; no date window
     else:
@@ -165,16 +169,19 @@ def _check_ohlc(row: dict[str, str]) -> None:
 
 
 def _twelve_data_rows(
-    start: date | None, end: date | None, api_key: str, *, outputsize: int | None = None
+    start: date | None, end: date | None, api_key: str, *, outputsize: int | None = None,
+    symbol: str = TWELVE_SYMBOL,
 ) -> list[dict[str, str]]:
+    if TWELVE_PAUSE_SECONDS:
+        time.sleep(TWELVE_PAUSE_SECONDS)
     try:
         response = _get(
             "https://api.twelvedata.com/time_series",
-            params=_twelve_params(start, end, api_key, outputsize),
+            params=_twelve_params(start, end, api_key, outputsize, symbol),
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except requests.RequestException as exc:
-        raise ProviderDataError(f"Twelve Data XAU/USD request failed ({exc.__class__.__name__})") from exc
+        raise ProviderDataError(f"Twelve Data {symbol} request failed ({exc.__class__.__name__})") from exc
     if response.status_code != 200:
         try:
             error_payload = response.json()
@@ -185,14 +192,17 @@ def _twelve_data_rows(
         safe_message = " ".join(str(provider_message).replace(api_key, "[REDACTED]").split())[:300]
         detail = f" (code {provider_code}: {safe_message})" if safe_message else f" (code {provider_code})"
         raise ProviderDataError(
-            f"Twelve Data XAU/USD request failed with HTTP {response.status_code}{detail}"
+            f"Twelve Data {symbol} request failed with HTTP {response.status_code}{detail}"
         )
     try:
         payload: dict[str, Any] = response.json()
     except ValueError as exc:
-        raise ProviderDataError("Twelve Data XAU/USD returned invalid JSON") from exc
+        raise ProviderDataError(f"Twelve Data {symbol} returned invalid JSON") from exc
     if payload.get("status") == "error" or payload.get("code", 200) not in (200, "200"):
-        raise ProviderDataError(f"Twelve Data XAU/USD rejected the request (code {payload.get('code', 'unknown')})")
+        raise ProviderDataError(
+            f"Twelve Data {symbol} rejected the request (code {payload.get('code', 'unknown')}: "
+            f"{' '.join(str(payload.get('message', '')).replace(api_key, '[REDACTED]').split())[:200]})"
+        )
     values = payload.get("values", [])
     rows: list[dict[str, str]] = []
     for item in values:
@@ -201,14 +211,14 @@ def _twelve_data_rows(
         rows.append({str(k): str(v).strip() for k, v in item.items()})
     if len(rows) >= TWELVE_MAX_ROWS:
         # The provider silently drops the oldest bars at its cap; never archive a truncated window.
-        raise ProviderDataError("Twelve Data XAU/USD response hit the row cap; request a smaller window")
-    validated = _validate_rows(rows, "datetime", "Twelve Data:XAU/USD")
+        raise ProviderDataError(f"Twelve Data {symbol} response hit the row cap; request a smaller window")
+    validated = _validate_rows(rows, "datetime", f"Twelve Data:{symbol}")
     for row in validated:
         _check_ohlc(row)
     return validated
 
 
-def _twelve_data_collect(start: date, today: date, api_key: str) -> list[dict[str, str]]:
+def _twelve_data_collect(start: date, today: date, api_key: str, symbol: str = TWELVE_SYMBOL) -> list[dict[str, str]]:
     """Complete daily candles from ``start`` through yesterday (UTC).
 
     Today's candle is still forming and the archive is immutable, so it is never fetched
@@ -219,14 +229,14 @@ def _twelve_data_collect(start: date, today: date, api_key: str) -> list[dict[st
     if start > last_complete:
         return []
     if (last_complete - start).days < TWELVE_RECENT_BARS // 2:
-        recent = _twelve_data_rows(None, None, api_key, outputsize=TWELVE_RECENT_BARS)
+        recent = _twelve_data_rows(None, None, api_key, outputsize=TWELVE_RECENT_BARS, symbol=symbol)
         return [r for r in recent if start.isoformat() <= r["datetime"] <= last_complete.isoformat()]
     rows: list[dict[str, str]] = []
     cursor = start
     while cursor <= last_complete:
         window_end = min(cursor + timedelta(days=TWELVE_CHUNK_DAYS - 1), last_complete)
         if window_end > cursor:
-            rows.extend(_twelve_data_rows(cursor, window_end, api_key))
+            rows.extend(_twelve_data_rows(cursor, window_end, api_key, symbol=symbol))
         cursor = window_end + timedelta(days=1)
     by_date = {r["datetime"]: r for r in rows}
     return [by_date[d] for d in sorted(by_date) if d <= last_complete.isoformat()]
