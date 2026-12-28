@@ -88,8 +88,8 @@ jobs:
       LLM_DAILY_OPENROUTER_RUN_TOKEN_RESERVE: ${{ vars.LLM_DAILY_OPENROUTER_RUN_TOKEN_RESERVE }}
       LLM_DAILY_OPENROUTER_RUN_REQUEST_RESERVE: ${{ vars.LLM_DAILY_OPENROUTER_RUN_REQUEST_RESERVE }}
       LLM_DAILY_BUDGET_OVERRIDE: ${{ github.event_name == 'workflow_dispatch' && inputs.budget_decision == 'continue_over_local_cap — مواصلة وتجاوز السقف المحلي' && 'true' || 'false' }}
-      MODEL_GEMINI: ${{ vars.MODEL_GEMINI }}
-      MODEL_GROQ: ${{ vars.MODEL_GROQ || 'openai/gpt-oss-20b' }}
+      MODEL_GEMINI: ${{ vars.MODEL_GEMINI || 'gemini-flash-latest,gemini-flash-lite-latest' }}
+      MODEL_GROQ: ${{ vars.MODEL_GROQ || 'openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b' }}
       LLM_MAX_INPUT_CHARS: ${{ vars.LLM_MAX_INPUT_CHARS || '8000' }}
       LLM_MAX_OUTPUT_TOKENS: ${{ vars.LLM_MAX_OUTPUT_TOKENS || '2048' }}
       LLM_MAX_TOOL_ROUNDS: ${{ vars.LLM_MAX_TOOL_ROUNDS || '4' }}

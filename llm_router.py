@@ -20,6 +20,11 @@ from usage_budget import BudgetExceeded, load_current_usage_budget
 DEFAULT_OPENROUTER_MODEL = "auto"
 # "-latest" alias tracks the current free-tier Flash model without hard-coding a version.
 DEFAULT_GEMINI_MODEL = "gemini-flash-latest"
+# Ordered free-tier model chains, strongest first. Groq's free quota is per model
+# (30 RPM / ~1K RPD / 8K TPM / 200K TPD each), so every extra model adds its own
+# daily allowance. Llama and Qwen3-32B left the free tier in 2026.
+DEFAULT_GROQ_MODELS = "openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b"
+DEFAULT_GEMINI_MODELS = "gemini-flash-latest,gemini-flash-lite-latest"
 # Groq serves tool-calling agents; Gemini covers JSON-only stages when Groq is
 # rate-limited; OpenRouter free models are the last resort.
 DEFAULT_PROVIDER_ORDER = "groq,gemini,openrouter"
@@ -59,12 +64,12 @@ PROVIDERS = {
         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         "GEMINI_API_KEY",
         "MODEL_GEMINI",
-        default_model=DEFAULT_GEMINI_MODEL,
+        default_model=DEFAULT_GEMINI_MODELS,
         supports_tools=False,
     ),
     "groq": Provider(
         "groq", "https://api.groq.com/openai/v1/chat/completions",
-        "GROQ_API_KEY", "MODEL_GROQ", supports_tools=True,
+        "GROQ_API_KEY", "MODEL_GROQ", default_model=DEFAULT_GROQ_MODELS, supports_tools=True,
     ),
     "openrouter": Provider(
         "openrouter",
@@ -108,6 +113,27 @@ class ProviderFailure(RuntimeError):
 
 
 
+def split_models(value: str | None) -> list[str]:
+    """Parse a comma-separated, ordered model list; duplicates and blanks are dropped."""
+    models: list[str] = []
+    for item in (value or "").split(","):
+        item = item.strip()
+        if item and item not in models:
+            models.append(item)
+    return models
+
+
+def provider_models(provider: Provider) -> list[str]:
+    """Ordered chat models for a provider: MODEL_* (comma list allowed) or its default chain."""
+    configured = split_models(os.getenv(provider.model_env)) or split_models(provider.default_model)
+    return [m for m in configured if not _looks_like_non_chat_model(m)] or configured
+
+
+def _primary_model(provider: Provider) -> str | None:
+    models = provider_models(provider)
+    return models[0] if models else None
+
+
 def _configured_providers() -> list[Provider]:
     order = os.getenv("LLM_PROVIDER_ORDER") or DEFAULT_PROVIDER_ORDER
     selected: list[Provider] = []
@@ -144,7 +170,7 @@ def provider_supports_tools(provider: str, model: str | None = None) -> bool:
 def tool_capable_provider_names() -> list[str]:
     return [
         item.name for item in _configured_providers()
-        if provider_supports_tools(item.name, os.getenv(item.model_env) or item.default_model)
+        if provider_supports_tools(item.name, _primary_model(item))
     ]
 
 
@@ -171,7 +197,7 @@ def tools_preflight() -> dict[str, Any]:
         key_configured = provider.local or bool(
             provider.key_env and os.getenv(provider.key_env, "").strip()
         )
-        model = (os.getenv(provider.model_env, "").strip() or provider.default_model)
+        model = _primary_model(provider)
         model_configured = bool(model)
         if not key_configured and not model_configured:
             status = "MISSING_KEY_AND_MODEL"
@@ -195,6 +221,7 @@ def tools_preflight() -> dict[str, Any]:
         diagnostics.append({
             "provider": name,
             "model": model,
+            "models": provider_models(provider),
             "status": status,
             "reason": reason,
             "key_configured": key_configured,
@@ -274,7 +301,8 @@ def _openrouter_model_candidates(
         # sequentially trying several free models in one tool conversation.
         return ["openrouter/free"]
     if not _is_auto_openrouter_model(configured):
-        return [configured.strip()]
+        # A pinned value may be an ordered comma list (each costs one of the 50 daily free requests).
+        return split_models(configured)
     api_key = os.getenv(provider.key_env or "", "")
     discovered = _free_openrouter_models(
         api_key,
@@ -461,7 +489,7 @@ class FallbackLLM(BaseLLM):
         # Each provider receives only the original pre-tool conversation. A
         # provider-specific assistant/tool history never crosses this boundary.
         for provider in self.providers:
-            configured_model = os.getenv(provider.model_env) or provider.default_model
+            configured_model = _primary_model(provider)
             if tools and not provider_supports_tools(provider.name, configured_model):
                 self.last_errors.append(f"{provider.name}/{configured_model}:tool_calling_not_supported")
                 continue
@@ -473,7 +501,7 @@ class FallbackLLM(BaseLLM):
                         timeout=self.timeout,
                     )
                     if provider.name == "openrouter"
-                    else [configured_model]
+                    else provider_models(provider)
                 )
             except RuntimeError as exc:
                 self.last_errors.append(f"{provider.name}/{configured_model}:{exc}")
@@ -632,9 +660,7 @@ class FallbackLLM(BaseLLM):
 
     def supports_function_calling(self) -> bool:
         return any(
-            provider_supports_tools(
-                item.name, os.getenv(item.model_env) or item.default_model
-            )
+            provider_supports_tools(item.name, _primary_model(item))
             for item in self.providers
         )
 

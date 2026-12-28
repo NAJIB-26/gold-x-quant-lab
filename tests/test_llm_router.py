@@ -113,19 +113,21 @@ class LLMRouterTests(unittest.TestCase):
         self.assertNotIn("GROQ_API_KEY_VALUE", json.dumps(result))
 
     def test_tools_preflight_reports_missing_model(self):
-        os.environ["LLM_PROVIDER_ORDER"] = "groq"
-        os.environ["GROQ_API_KEY"] = "test-groq"
-        os.environ["MODEL_GROQ"] = ""
+        # Groq/Gemini/OpenRouter ship default chains; cerebras has none.
+        os.environ["LLM_PROVIDER_ORDER"] = "cerebras"
+        os.environ["CEREBRAS_API_KEY"] = "test-cerebras"
+        os.environ["MODEL_CEREBRAS"] = ""
+        self.addCleanup(os.environ.pop, "CEREBRAS_API_KEY", None)
         result = tools_preflight()
         self.assertFalse(result["ok"])
         self.assertEqual("NO_PROVIDER_CONFIGURED", result["status"])
         self.assertEqual("MISSING_MODEL", result["providers"][0]["status"])
-        self.assertIn("MODEL_GROQ", result["providers"][0]["reason"])
+        self.assertIn("MODEL_CEREBRAS", result["providers"][0]["reason"])
 
     def test_tools_preflight_reports_both_key_and_model_missing(self):
-        os.environ["LLM_PROVIDER_ORDER"] = "groq"
-        os.environ["GROQ_API_KEY"] = ""
-        os.environ["MODEL_GROQ"] = ""
+        os.environ["LLM_PROVIDER_ORDER"] = "cerebras"
+        os.environ["CEREBRAS_API_KEY"] = ""
+        os.environ["MODEL_CEREBRAS"] = ""
         result = tools_preflight()
         self.assertEqual("MISSING_KEY_AND_MODEL", result["providers"][0]["status"])
 
@@ -302,6 +304,69 @@ class LLMRouterTests(unittest.TestCase):
         self.assertEqual(2, post.call_count)
         self.assertEqual("free/first", post.call_args_list[0].kwargs["json"]["model"])
         self.assertEqual("free/second", post.call_args_list[1].kwargs["json"]["model"])
+
+
+class ModelChainTests(unittest.TestCase):
+    ENV = {"LLM_PROVIDER_ORDER": "groq", "GROQ_API_KEY": "k"}
+
+    def _ok(self, model):
+        return FakeResponse(200, {"id": "x", "model": model, "choices": [{
+            "message": {"role": "assistant", "content": "{}"}}]})
+
+    def test_default_groq_chain_is_strongest_first(self):
+        import llm_router
+        with patch.dict(os.environ, {"MODEL_GROQ": ""}, clear=False):
+            self.assertEqual(
+                ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"],
+                llm_router.provider_models(llm_router.PROVIDERS["groq"]),
+            )
+
+    def test_comma_list_is_parsed_deduplicated_and_non_chat_models_dropped(self):
+        import llm_router
+        with patch.dict(os.environ, {"MODEL_GROQ": " a/x , b/y,a/x,whisper-large-v3 ,"}, clear=False):
+            self.assertEqual(["a/x", "b/y"], llm_router.provider_models(llm_router.PROVIDERS["groq"]))
+
+    def test_groq_rotates_to_next_model_when_daily_quota_is_exhausted(self):
+        responses = [
+            FakeResponse(429, {"error": {"message": "Rate limit reached for tokens per day (TPD): Limit 200000"}}),
+            self._ok("qwen/qwen3.8-27b"),
+        ]
+        with patch.dict(os.environ, {**self.ENV, "MODEL_GROQ": ""}, clear=False), patch(
+            "llm_router.time.sleep"
+        ), patch("llm_router.requests.post", side_effect=responses) as post:
+            llm = FallbackLLM(timeout=10)
+            llm.call("hi")
+        models = [c.kwargs["json"]["model"] for c in post.call_args_list]
+        self.assertEqual("openai/gpt-oss-120b", models[0])
+        self.assertEqual("qwen/qwen3.8-27b", models[-1])
+        self.assertEqual("qwen/qwen3.8-27b", llm.last_model)
+
+    def test_reasoning_effort_only_sent_to_gpt_oss_in_chain(self):
+        responses = [FakeResponse(404, {"error": {"message": "model_not_found"}}), self._ok("qwen/qwen3.8-27b")]
+        with patch.dict(os.environ, {**self.ENV, "MODEL_GROQ": ""}, clear=False), patch(
+            "llm_router.requests.post", side_effect=responses
+        ) as post:
+            FallbackLLM(timeout=10).call("hi")
+        first, second = (c.kwargs["json"] for c in post.call_args_list)
+        self.assertEqual("low", first.get("reasoning_effort"))
+        self.assertNotIn("reasoning_effort", second)
+
+    def test_preflight_lists_chain_and_uses_primary_model(self):
+        with patch.dict(os.environ, {**self.ENV, "MODEL_GROQ": ""}, clear=False):
+            result = tools_preflight()
+        entry = result["providers"][0]
+        self.assertEqual("READY", entry["status"])
+        self.assertEqual("openai/gpt-oss-120b", entry["model"])
+        self.assertEqual(3, len(entry["models"]))
+
+    def test_pinned_openrouter_comma_list_keeps_order(self):
+        import llm_router
+        with patch.dict(os.environ, {"MODEL_OPENROUTER": "a/one:free, b/two:free", "OPENROUTER_API_KEY": "k"}, clear=False):
+            self.assertEqual(
+                ["a/one:free", "b/two:free"],
+                llm_router._openrouter_model_candidates(
+                    llm_router.PROVIDERS["openrouter"], tools_requested=True, timeout=5),
+            )
 
 
 if __name__ == "__main__":
