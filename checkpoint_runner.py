@@ -224,15 +224,17 @@ def _reference_experiment_context(input_root: Path, run_root: Path) -> str:
     return (
         "ORCHESTRATOR-COMPUTED REFERENCE EXPERIMENT (deterministic, executed by backtest.py; "
         "cite these values, do not recompute or invent others).\n"
-        "ORCHESTRATOR-COMPUTED XGBOOST EXPERIMENT (xgb_research.py, purged walk-forward, file "
-        "model/xgb_report.json; paper-only, UNVALIDATED; cite as is): "
-        + json.dumps(xgb_summary, ensure_ascii=False, sort_keys=True) + "\n"
         "Strategy code:\n" + REFERENCE_STRATEGY_CODE + "\n"
         "Report files: backtest/crisis_2008.json, backtest/crisis_2020.json, backtest/crisis_sensitivity.json\n"
         + json.dumps(reports, ensure_ascii=False, sort_keys=True)
         + "\nSENSITIVITY (already computed by code: lookback, transaction cost and window-offset "
         "grids; do NOT request these as missing resources, cite them): "
         + json.dumps(sensitivity, ensure_ascii=False, sort_keys=True)
+        # Last on purpose: prompts over the input limit lose their middle, and the Quant stage once
+        # reported this experiment as "missing" while it was computed.
+        + "\nORCHESTRATOR-COMPUTED XGBOOST EXPERIMENT (xgb_research.py, purged walk-forward, file "
+        "model/xgb_report.json; paper-only, UNVALIDATED; it IS supplied here, cite as is): "
+        + json.dumps(xgb_summary, ensure_ascii=False, sort_keys=True)
     )
 
 

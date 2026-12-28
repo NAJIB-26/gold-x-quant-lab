@@ -638,3 +638,23 @@ def setUpModule():
 
 def tearDownModule():
     _EVIDENCE_PATCH.stop()
+
+
+class XgbContextPlacementTests(unittest.TestCase):
+    def test_xgb_summary_is_the_last_line_of_the_reference_context(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import checkpoint_runner
+
+        fake = {"status": "COMPUTED", "verdict": "NO_EDGE_DEMONSTRATED", "oos_period": "x", "oos_rows": 1,
+                "brier_skill_vs_base_rate": -0.03, "folds_model_beats_base_rate": "0/5",
+                "accuracy_model": 0.5, "up_rate_oos": 0.54,
+                "strategy_weekly_bets_net_of_7bps": {k: {"annualized_sharpe": 0.1} for k in
+                                                     ("xgboost", "momentum_20d_reference", "buy_and_hold")}}
+        reports = {"2008": Path("a.json"), "2020": Path("b.json"), "sensitivity": Path("c.json")}
+        with patch.object(checkpoint_runner, "run_crisis_backtest_reports", return_value=reports), \
+                patch("xgb_research.write_report", return_value=fake):
+            text = checkpoint_runner._reference_experiment_context(Path("in"), Path(tempfile.mkdtemp()))
+        self.assertIn("NO_EDGE_DEMONSTRATED", text.splitlines()[-1])
+        self.assertIn("XGBOOST", text.splitlines()[-1])
