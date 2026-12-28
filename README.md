@@ -44,11 +44,13 @@ TWELVE_DATA_API_KEY = "..."
 OPENROUTER_API_KEY = "..." # optional fallback
 MODEL_OPENROUTER = "auto"
 GROQ_API_KEY = "..." # optional primary or fallback
-MODEL_GROQ = "qwen/qwen3.8-27b"
-LLM_PROVIDER_ORDER = "groq,openrouter"
+# Ordered chain, strongest first; each model has its own free daily quota on Groq.
+MODEL_GROQ = "openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b"
+MODEL_GEMINI = "gemini-flash-latest,gemini-flash-lite-latest"
+LLM_PROVIDER_ORDER = "groq,gemini,openrouter"
 ```
 
-Use the exact name `GROQ_API_KEY`; `GROK_API_KEY` is a typo and will not be read. Each provider in `LLM_PROVIDER_ORDER` must have its matching API key and `MODEL_*` setting. For example, `groq,openrouter` tries Groq first and falls back to OpenRouter. If OpenRouter's free daily quota is exhausted, requests can continue through Groq when both are configured. Never commit real keys to GitHub.
+Use the exact name `GROQ_API_KEY`; `GROK_API_KEY` is a typo and will not be read. Each provider in `LLM_PROVIDER_ORDER` must have its matching API key and `MODEL_*` setting. `MODEL_GROQ`, `MODEL_GEMINI` and a pinned `MODEL_OPENROUTER` accept a comma-separated ordered list: the router moves to the next model on 429/quota exhaustion or any provider failure, then to the next provider. Unset, the defaults above apply. Free-tier limits change often; verify them on the providers' pages. For example, `groq,openrouter` tries Groq first and falls back to OpenRouter. If OpenRouter's free daily quota is exhausted, requests can continue through Groq when both are configured. Never commit real keys to GitHub.
 
 Each Streamlit crew run now receives a unique `streamlit_<timestamp>` run id and writes non-secret audit artifacts under `artifacts/<run_id>/`: `agent_trace.json`, `task_outputs.json`, `final_cio_report.txt`, `llm_diagnostics.json`, and `run_manifest.json`; failed runs also write `error.json`. JSON writes are atomic, outputs are redacted for common bearer/API-key forms, and manifests always declare `paper_only=true` and `live_execution_allowed=false`. Streamlit Cloud's local filesystem is not a durable cross-deployment store, so copy these artifacts to an external store or CI artifact if long-term retention is required.
 
