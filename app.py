@@ -811,7 +811,9 @@ if start_run or resume_run:
                 for item in runner_result["checkpoints"]
             ]
             final_report = _redact_text(raw_outputs[-1] if raw_outputs else "")
-            failed_agents = _failed_agent_records(trace)
+            gate_or_contract_failures = _failed_agent_records(trace)
+            # A failed research gate is a valid NO-GO outcome; only contract failures degrade a run.
+            failed_agents, _gate_outcomes = _split_failures(gate_or_contract_failures)
             st.session_state["agent_trace"] = trace
             run_status = (
                 "COMPLETED"
@@ -878,6 +880,8 @@ if start_run or resume_run:
                             st.code(_redact_text(excerpt), language="text")
             elif failed_agents:
                 st.warning(f"Run archived as DEGRADED: {len(failed_agents)} agent(s) failed the output contract.")
+            elif gate_or_contract_failures:
+                st.info(f"Run archived: {run_id} — research gates did not pass (valid NO-GO outcome).")
             else:
                 st.success(f"Run archived: {run_id}")
             st.caption(f"Artifacts: {run_root}")
