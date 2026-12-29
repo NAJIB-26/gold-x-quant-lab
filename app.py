@@ -117,6 +117,10 @@ def _write_json_atomically(path: Path, payload: dict) -> None:
             temporary.unlink(missing_ok=True)
 
 
+# Only these two stages are asked for a signal (tasks.py SIGNAL_CONTRACT); "no_signal" elsewhere is normal.
+SIGNAL_EMITTING_AGENTS = {"Quant Researcher", "Professional Trader"}
+
+
 def _failed_agent_records(trace: dict | None) -> list[dict]:
     """Return explicit agent failures instead of collapsing them into one warning."""
     failures: list[dict] = []
@@ -952,7 +956,8 @@ with signals_tab:
     st.caption(
         "استخراج الإشارات: "
         f"صالحة {extraction_counts['success']} | جزئية {extraction_counts['partial']} | "
-        f"مرفوضة {extraction_counts['rejected']} | NO_ACTION {extraction_counts['no_action']} | بلا إشارة {extraction_counts['no_signal']}"
+        f"مرفوضة {extraction_counts['rejected']} | NO_ACTION {extraction_counts['no_action']} | بلا إشارة {extraction_counts['no_signal']} "
+        "(طبيعي لغير الـQuant والـTrader)"
     )
     if not trace_agents:
         st.info("لا يوجد أثر وكلاء محفوظ بعد. شغّل الوكلاء أولًا.")
@@ -983,7 +988,17 @@ with signals_tab:
                     st.markdown("**الإشارة البحثية المرتبطة**")
                     st.json(agent_item["experimental_signal"])
                 st.markdown("**حالة استخراج الإشارة**")
-                st.json(agent_item.get("signal_extraction") or {"status": "not_recorded"})
+                extraction_item = agent_item.get("signal_extraction") or {"status": "not_recorded"}
+                if (
+                    extraction_item.get("status") == "no_signal"
+                    and agent_item.get("agent") not in SIGNAL_EMITTING_AGENTS
+                ):
+                    st.caption(
+                        "هذا الوكيل لا يُنتج إشارات (حالة طبيعية، وليست فشلًا): "
+                        "الإشارات من مرحلتي Quant Researcher وProfessional Trader فقط."
+                    )
+                else:
+                    st.json(extraction_item)
 
     _render_paper_result()
     from research_reports_ui import render_research_reports
