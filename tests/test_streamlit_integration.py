@@ -38,6 +38,16 @@ class StreamlitDashboardIntegrationTests(unittest.TestCase):
         "AUDIT_STORE_GITHUB_BRANCH",
         "AUDIT_STORE_MARKET_DATA_ROOT",
         "MARKET_DATA_ARCHIVE_MODE",
+        # The quant-lab workflow runs the unit tests with these set; without clearing them the
+        # app reads the real private archive instead of the test fixtures.
+        "AUDIT_STORE_GITHUB_ROOT",
+        "AUDIT_STORE_GITHUB_API",
+        "ARCHIVE_STORE_GITHUB_TOKEN",
+        "ARCHIVE_STORE_GITHUB_READ_TOKEN",
+        "ARCHIVE_STORE_GITHUB_REPO",
+        "ARCHIVE_STORE_GITHUB_BRANCH",
+        "ARCHIVE_STORE_MARKET_DATA_ROOT",
+        "ARCHIVE_STORE_GITHUB_API",
     )
 
     def setUp(self) -> None:
