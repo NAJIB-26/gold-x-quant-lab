@@ -158,14 +158,14 @@ def _twelve_params(start: date | None, end: date | None, api_key: str, outputsiz
     return params
 
 
-def _check_ohlc(row: dict[str, str]) -> None:
+def _check_ohlc(row: dict[str, str], symbol: str = "XAU/USD") -> None:
     """Reject physically impossible candles: the archive is append-only."""
     try:
         o, h, l, c = (float(row[k]) for k in ("open", "high", "low", "close"))
     except (KeyError, ValueError):
         return
     if h < max(o, c, l) or l > min(o, c, h) or min(o, h, l, c) <= 0:
-        raise ProviderDataError(f"Twelve Data:XAU/USD: inconsistent OHLC in candle {row.get('datetime')}")
+        raise ProviderDataError(f"Twelve Data:{symbol}: inconsistent OHLC in candle {row.get('datetime')}")
 
 
 def _twelve_data_rows(
@@ -214,7 +214,7 @@ def _twelve_data_rows(
         raise ProviderDataError(f"Twelve Data {symbol} response hit the row cap; request a smaller window")
     validated = _validate_rows(rows, "datetime", f"Twelve Data:{symbol}")
     for row in validated:
-        _check_ohlc(row)
+        _check_ohlc(row, symbol)
     return validated
 
 
@@ -300,7 +300,12 @@ def update(mode: str, end_date: date | None = None) -> dict[str, Any]:
     if gold_rows:
         fetched[TWELVE_SERIES_ID] = (gold_rows, f"Twelve Data:{TWELVE_SYMBOL}:1day", "datetime")
     else:
-        results[TWELVE_SERIES_ID] = {"status": "NO_NEW_DATA", "appended_rows": 0}
+        last_complete = end - timedelta(days=1)
+        results[TWELVE_SERIES_ID] = {
+            "status": "NO_NEW_DATA", "appended_rows": 0,
+            "note": (f"latest complete UTC candle is {last_complete.isoformat()}; today's candle "
+                     "closes at 00:00 UTC and the archive never stores a forming candle"),
+        }
 
     # Phase 2: append.
     for series_id, (rows, source, date_column) in fetched.items():
@@ -325,6 +330,7 @@ def main() -> int:
             f"{series_id}: {result.get('status')} "
             f"appended={result.get('appended_rows', 0)} "
             f"last_date={result.get('last_observation_date', 'unchanged')}"
+            + (f" ({result['note']})" if result.get("note") else "")
         )
     print(f"ARCHIVE_UPDATE_COMPLETE: mode={args.mode} series={len(results)}")
     return 0
