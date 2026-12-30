@@ -19,7 +19,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import update_market_archive as core
 from audit_store import append_verified_market_series, archive_access_check, read_verified_market_series
 
-EXTRA_FRED = {"DTWEXBGS": "Nominal broad US dollar index", "VIXCLS": "VIX close"}
+EXTRA_FRED = {
+    "DTWEXBGS": "Nominal broad US dollar index", "VIXCLS": "VIX close",
+    "DFEDTARU": "Fed funds target range, upper limit", "DFEDTARL": "Fed funds target range, lower limit",
+    "DEXJPUS": "JPY per USD (FRED H.10; replaces USD/JPY, which the free Twelve Data plan lacks)",
+}
+NOWCAST_SERIES_ID = "CLEVELAND_NOWCAST"
+NOWCAST_URL = "https://www.clevelandfed.org/indicators-and-data/inflation-nowcasting"
 EXTRA_TWELVE = {"EUR_USD": "EUR/USD", "XAG_USD": "XAG/USD", "USD_JPY": "USD/JPY"}
 CFTC_SERIES_ID = "CFTC_GOLD_COT"
 CFTC_URL = "https://publicreporting.cftc.gov/resource/72hh-3qpy.json"  # Disaggregated, futures only
@@ -75,6 +81,23 @@ def cftc_rows(start: date, end: date) -> list[dict[str, str]]:
     return core._validate_rows(rows, "date", "CFTC:gold_cot")
 
 
+def nowcast_rows(today: date) -> list[dict[str, str]]:
+    """Today's Cleveland Fed nowcast snapshot (point-in-time record; the page has no history file)."""
+    from inflation_nowcast import NowcastParseError, parse_nowcast_snapshot
+
+    try:
+        response = core.requests.get(NOWCAST_URL, timeout=core.REQUEST_TIMEOUT_SECONDS,
+                                     headers={"User-Agent": "gold-x-quant-lab research snapshot"})
+    except core.requests.RequestException as exc:
+        raise core.ProviderDataError(f"Cleveland Fed request failed ({exc.__class__.__name__})") from exc
+    if response.status_code != 200:
+        raise core.ProviderDataError(f"Cleveland Fed request failed with HTTP {response.status_code}")
+    try:
+        return [parse_nowcast_snapshot(response.text, today)]
+    except NowcastParseError as exc:
+        raise core.ProviderDataError(f"Cleveland Fed page layout not recognised: {exc}") from exc
+
+
 def update_extras(end_date: date | None = None) -> dict[str, Any]:
     core._require_env("FRED_API_KEY", "TWELVE_DATA_API_KEY")
     check = archive_access_check()
@@ -106,6 +129,8 @@ def update_extras(end_date: date | None = None) -> dict[str, Any]:
     for series_id in EXTRA_FRED:
         run(series_id, lambda start, sid=series_id: core._fred_rows(sid, start, end, fred_key), f"FRED:{series_id}", "date")
     run(CFTC_SERIES_ID, lambda start: cftc_rows(start, end), "CFTC:disaggregated_futures_only:088691", "date")
+    run(NOWCAST_SERIES_ID, lambda start: nowcast_rows(end) if start <= end else [],
+        "Cleveland Fed:inflation-nowcasting (daily snapshot)", "date")
     twelve_key = os.environ["TWELVE_DATA_API_KEY"].strip()
     for series_id, symbol in EXTRA_TWELVE.items():
         run(series_id, lambda start, sym=symbol: core._twelve_data_collect(start, end, twelve_key, sym),

@@ -109,6 +109,18 @@ class ExtendedFeatureTests(unittest.TestCase):
             pd.testing.assert_frame_equal(base.loc[before_release], after.loc[before_release])
             self.assertFalse(base.loc[idx[idx >= release][0]].equals(after.loc[idx[idx >= release][0]]))
 
+    def test_dexjpus_is_used_with_extra_lag_when_usd_jpy_is_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            _write_extended(root)
+            dates = pd.bdate_range("2008-01-01", periods=2300)
+            rng = np.random.default_rng(3)
+            pd.DataFrame({"date": dates, "value": 100 + np.cumsum(rng.normal(0, 0.3, len(dates)))}).to_csv(root / "DEXJPUS.csv", index=False)
+            pd.DataFrame({"date": dates, "value": 15 + np.cumsum(rng.normal(0, 0.2, len(dates)))}).to_csv(root / "VIXCLS.csv", index=False)
+            pd.DataFrame({"datetime": dates, "close": 1.1 + np.cumsum(rng.normal(0, 0.002, len(dates)))}).to_csv(root / "EUR_USD.csv", index=False)
+            report = xf.write_extended_study(root, root / "o")
+        self.assertTrue(report["available_groups"]["vix_fx"])
+
     def test_available_groups_are_evaluated_and_never_auto_accepted_on_noise(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

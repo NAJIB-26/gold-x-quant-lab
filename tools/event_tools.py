@@ -211,6 +211,11 @@ def market_expectations(*, today: date | None = None, input_dir: Any = None) -> 
                           "change_5_sessions": change(5), "change_20_sessions": change(20)}
     result = {"series": out, "errors": errors,
             "note": "Policy-futures (fed funds, CME FedWatch) and gold CVOL are not available here."}
+    if input_dir:
+        from policy_expectations import policy_expectation_summary
+        policy = policy_expectation_summary(input_dir)
+        if policy.get("status") == "COMPUTED":
+            result["policy_expectation"] = policy
     if not out:
         result["error"] = "no expectation series available"
     return result

@@ -34,6 +34,16 @@ class CftcTests(unittest.TestCase):
                 ex.cftc_rows(date(2026, 12, 1), date(2026, 12, 20))
 
 
+class NowcastTests(unittest.TestCase):
+    def test_unrecognised_page_or_http_error_fails_closed(self):
+        with patch.object(core.requests, "get", return_value=MagicMock(status_code=200, text="<html>moved</html>")):
+            with self.assertRaises(core.ProviderDataError):
+                ex.nowcast_rows(date(2026, 12, 31))
+        with patch.object(core.requests, "get", return_value=MagicMock(status_code=403, text="")):
+            with self.assertRaises(core.ProviderDataError):
+                ex.nowcast_rows(date(2026, 12, 31))
+
+
 class IsolationTests(unittest.TestCase):
     ENV = {"FRED_API_KEY": "fredsecret", "TWELVE_DATA_API_KEY": "twelvesecret"}
 
@@ -48,14 +58,15 @@ class IsolationTests(unittest.TestCase):
              patch.object(ex, "_start_for", return_value=date(2026, 12, 1)), \
              patch.object(core, "_fred_rows", return_value=[{"date": "2026-12-01", "value": "1"}]), \
              patch.object(ex, "cftc_rows", return_value=[{"date": "2026-12-01", "mm_long": "1", "mm_short": "1", "open_interest": "2"}]), \
+             patch.object(ex, "nowcast_rows", return_value=[{"date": "2026-12-05", "month_mom": "x"}]), \
              patch.object(core, "_twelve_data_collect", side_effect=fake_twelve), \
              patch.object(ex, "append_verified_market_series", return_value={"status": "APPENDED", "appended_rows": 1}) as append:
             results = ex.update_extras(date(2026, 12, 5))
         self.assertEqual("SKIPPED", results["XAG_USD"]["status"])
         self.assertNotIn("twelvesecret", results["XAG_USD"]["reason"])
-        for ok in ("DTWEXBGS", "VIXCLS", "CFTC_GOLD_COT", "EUR_USD", "USD_JPY"):
+        for ok in ("DTWEXBGS", "VIXCLS", "CFTC_GOLD_COT", "EUR_USD", "USD_JPY", "DFEDTARU", "DFEDTARL", "DEXJPUS", "CLEVELAND_NOWCAST"):
             self.assertEqual("APPENDED", results[ok]["status"], ok)
-        self.assertEqual(5, append.call_count)
+        self.assertEqual(9, append.call_count)
 
     def test_core_series_are_never_touched(self):
         for core_id in ("XAU_USD", "DFII10", "DGS10", "DGS2", "T10YIE"):
