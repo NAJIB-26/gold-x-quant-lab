@@ -29,7 +29,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "cftc": ("cot_net_pct_oi", "cot_net_chg_4w", "cot_net_pct_rank_3y"),
 }
 REQUIRED_FILES = {
-    "dollar": ("DTWEXBGS.csv",), "vix_fx": ("VIXCLS.csv", "EUR_USD.csv", "USD_JPY.csv"),
+    "dollar": ("DTWEXBGS.csv",), "vix_fx": ("VIXCLS.csv", "EUR_USD.csv"),
     "silver": ("XAG_USD.csv",), "cftc": ("CFTC_GOLD_COT.csv",),
 }
 
@@ -70,6 +70,9 @@ def build_extended(input_dir: Path, base: pd.DataFrame) -> tuple[pd.DataFrame, d
     idx = base.index
     frame = base.copy()
     available = {g: all((input_dir / f).exists() for f in files) for g, files in REQUIRED_FILES.items()}
+    # Yen: Twelve Data USD/JPY if archived, else FRED DEXJPUS (daily noon rate, one extra session of lag).
+    jpy_file, jpy_lag = (("USD_JPY.csv", 0) if (input_dir / "USD_JPY.csv").exists() else ("DEXJPUS.csv", 1))
+    available["vix_fx"] = available["vix_fx"] and (input_dir / jpy_file).exists()
     if available["dollar"]:
         s = _align(_close_series(input_dir / "DTWEXBGS.csv"), idx, extra_lag=1)
         frame["dxy_ret_20"] = np.log(s).diff(20)
@@ -77,8 +80,8 @@ def build_extended(input_dir: Path, base: pd.DataFrame) -> tuple[pd.DataFrame, d
     if available["vix_fx"]:
         v = _align(_close_series(input_dir / "VIXCLS.csv"), idx, extra_lag=1)
         frame["vix"], frame["vix_chg_20"] = v, v.diff(20)
-        for name, fid in (("eurusd_ret_20", "EUR_USD"), ("usdjpy_ret_20", "USD_JPY")):
-            frame[name] = np.log(_align(_close_series(input_dir / f"{fid}.csv"), idx, extra_lag=0)).diff(20)
+        for name, file, lag in (("eurusd_ret_20", "EUR_USD.csv", 0), ("usdjpy_ret_20", jpy_file, jpy_lag)):
+            frame[name] = np.log(_align(_close_series(input_dir / file), idx, extra_lag=lag)).diff(20)
     if available["silver"]:
         ag = _align(_close_series(input_dir / "XAG_USD.csv"), idx, extra_lag=0)
         frame["xag_ret_20"] = np.log(ag).diff(20)
