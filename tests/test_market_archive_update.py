@@ -166,6 +166,12 @@ class TwelveDataCollectTests(unittest.TestCase):
                 _twelve_data_rows(None, None, "k", outputsize=10)
 
 
+    def test_impossible_candle_error_names_the_actual_symbol(self):
+        with patch("scripts.update_market_archive.requests.get", return_value=_Ok(_candles("2026-12-16", bad=True))):
+            with self.assertRaisesRegex(ProviderDataError, "USD/JPY"):
+                _twelve_data_rows(None, None, "k", outputsize=10, symbol="USD/JPY")
+
+
 class RetryTests(unittest.TestCase):
     class _Resp:
         def __init__(self, code, payload=None):
