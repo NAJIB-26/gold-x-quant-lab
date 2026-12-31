@@ -16,6 +16,13 @@ import pandas as pd
 
 
 LOOKBACK_SESSIONS = 20
+# Risk overlay fixed ex ante (see risk_overlay_study.py): volatility target and long-run trend agreement.
+OVERLAY_TARGET_VOL = 0.10
+OVERLAY_VOL_WINDOW = 20
+OVERLAY_TREND_WINDOW = 200
+OVERLAY_LEVERAGE_CAP = 1.0
+STRATEGY_NAME = "xau_usd_20d_momentum_vol10_trend200_reference"
+BASELINE_STRATEGY_NAME = "xau_usd_20d_momentum_reference"
 ROUND_TRIP_COST_BPS = 7.0
 CRISIS_WINDOWS = {
     "2008": ("2008-01-01", "2008-12-31"),
@@ -24,9 +31,14 @@ CRISIS_WINDOWS = {
 
 
 REFERENCE_STRATEGY_CODE = """\
-# xau_usd_20d_momentum_reference (executed by backtest.py, not by an LLM)
+# xau_usd_20d_momentum_vol10_trend200_reference (executed by backtest.py, not by an LLM)
 momentum = close.pct_change(20)
-position = momentum.map(lambda v: 1.0 if v > 0 else (-1.0 if v < 0 else 0.0)).shift(1)  # no same-day look-ahead
+signal = sign(momentum)
+trend = sign(close - close.rolling(200).mean())
+signal = signal where signal == trend else 0            # trade only when momentum agrees with the 200-day trend
+scale = min(1.0, 0.10 / (close.pct_change().rolling(20).std() * sqrt(252)))   # volatility target, never levered
+position = (signal * scale).shift(1)                    # no same-day look-ahead
+# The plain 20-day momentum baseline is still reported as baseline_* for comparison.
 turnover = position.diff().abs()
 net_return = position * close.pct_change() - turnover * (7.0 / 10000.0)  # 7 bps per position change
 # No model is fitted and there is no train/test split, so purge=0 and embargo=0 are not applicable.
@@ -53,6 +65,9 @@ class CrisisBacktestReport:
     transaction_cost_bps: float = ROUND_TRIP_COST_BPS
     lookback_sessions: int = LOOKBACK_SESSIONS
     blocking_reason: str | None = None
+    baseline_max_drawdown_pct: float | None = None  # plain 20-day momentum, for comparison only
+    baseline_net_return_pct: float | None = None
+    full_history_max_drawdown_pct: float | None = None  # outside the crisis windows; the gate does not test it
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -63,7 +78,7 @@ def _empty_report(crisis: str, reason: str) -> CrisisBacktestReport:
     return CrisisBacktestReport(
         crisis=crisis,
         status="BLOCKED",
-        strategy_name="xau_usd_20d_momentum_reference",
+        strategy_name=STRATEGY_NAME,
         start_date=start,
         end_date=end,
         blocking_reason=reason,
@@ -89,6 +104,21 @@ def _load_prices(csv_path: str | Path) -> pd.DataFrame:
     return frame[["date", "close"]].reset_index(drop=True)
 
 
+def _positions(prices: pd.DataFrame, lookback: int, overlay: bool) -> pd.Series:
+    """Position decided at each close (the caller shifts it one session)."""
+    close = prices["close"]
+    signal = close.pct_change(lookback).map(lambda v: 1.0 if v > 0 else (-1.0 if v < 0 else 0.0))
+    if not overlay:
+        return signal
+    average = close.rolling(OVERLAY_TREND_WINDOW).mean()
+    trend = (close - average).map(lambda v: 1.0 if v > 0 else (-1.0 if v < 0 else 0.0))
+    signal = signal.where(signal == trend, 0.0)
+    signal[average.isna()] = 0.0  # warm-up: flat
+    realized = close.pct_change().rolling(OVERLAY_VOL_WINDOW).std(ddof=1) * math.sqrt(252)
+    scale = (OVERLAY_TARGET_VOL / realized).clip(upper=OVERLAY_LEVERAGE_CAP).fillna(0.0)
+    return signal * scale
+
+
 def _calculate_report(
     prices: pd.DataFrame,
     crisis: str,
@@ -96,12 +126,13 @@ def _calculate_report(
     lookback: int = LOOKBACK_SESSIONS,
     cost_bps: float = ROUND_TRIP_COST_BPS,
     window: tuple[str, str] | None = None,
+    overlay: bool = True,
 ) -> CrisisBacktestReport:
     start, end = window or CRISIS_WINDOWS[crisis]
     report = CrisisBacktestReport(
         crisis=crisis,
         status="BLOCKED",
-        strategy_name="xau_usd_20d_momentum_reference",
+        strategy_name=STRATEGY_NAME,
         start_date=start,
         end_date=end,
         transaction_cost_bps=cost_bps,
@@ -109,10 +140,9 @@ def _calculate_report(
     )
     prices = prices.copy()
     prices["daily_return"] = prices["close"].pct_change()
-    prices["momentum"] = prices["close"].pct_change(lookback)
     # The signal is shifted one session: today's position only uses yesterday's
-    # completed momentum observation.
-    prices["position"] = prices["momentum"].map(lambda value: 1.0 if value > 0 else (-1.0 if value < 0 else 0.0)).shift(1)
+    # completed observations.
+    prices["position"] = _positions(prices, lookback, overlay).shift(1)
     prices["position"] = prices["position"].fillna(0.0)
     prices["turnover"] = prices["position"].diff().abs().fillna(prices["position"].abs())
     prices["gross_strategy_return"] = prices["position"] * prices["daily_return"]
@@ -136,6 +166,12 @@ def _calculate_report(
     report.net_return_pct = float((net_equity.iloc[-1] - 1.0) * 100.0)
     report.buy_and_hold_return_pct = float((buy_hold_equity.iloc[-1] - 1.0) * 100.0)
     report.max_drawdown_pct = _max_drawdown(net_equity)
+    if overlay:
+        base = _calculate_report(prices[["date", "close"]], crisis, lookback=lookback, cost_bps=cost_bps,
+                                 window=(start, end), overlay=False)
+        report.baseline_max_drawdown_pct = base.max_drawdown_pct
+        report.baseline_net_return_pct = base.net_return_pct
+        report.full_history_max_drawdown_pct = _max_drawdown((1.0 + prices["net_strategy_return"].fillna(0.0)).cumprod())
     report.annualized_volatility_pct = float(net_returns.std(ddof=1) * math.sqrt(252) * 100.0)
     report.win_rate_pct = float((net_returns[window.loc[net_returns.index, "position"] != 0] > 0).mean() * 100.0)
     return report
@@ -166,7 +202,7 @@ def sensitivity_analysis(prices: pd.DataFrame) -> dict:
     Offsets shift each crisis window by whole months (a "block offset") to show whether the
     result depends on the exact calendar boundaries. Nothing here is fitted or tuned.
     """
-    out: dict = {"strategy_name": "xau_usd_20d_momentum_reference", "grids": {}}
+    out: dict = {"strategy_name": STRATEGY_NAME, "grids": {}}
     for crisis, (start, end) in CRISIS_WINDOWS.items():
         lookbacks = [_cell(_calculate_report(prices, crisis, lookback=lb)) for lb in SENSITIVITY_LOOKBACKS]
         costs = [_cell(_calculate_report(prices, crisis, cost_bps=c)) for c in SENSITIVITY_COSTS_BPS]
@@ -217,8 +253,10 @@ def run_crisis_backtest_reports(csv_path: str | Path, output_dir: str | Path) ->
     lines = [
         "# XAU/USD Crisis Backtest Report",
         "",
-        "Strategy: `xau_usd_20d_momentum_reference`",
-        "Signals use the prior session's completed 20-session momentum; no same-day look-ahead.",
+        f"Strategy: `{STRATEGY_NAME}` (plain 20-day momentum baseline shown for comparison)",
+        "20-day momentum traded only when it agrees with the 200-day trend, scaled to a 10% volatility target (no leverage).",
+        "Signals use prior-session information only; no same-day look-ahead.",
+        "Note: the gate tests the 2008 and 2020 windows only; full-history drawdown is reported separately.",
         f"Transaction cost assumption: {ROUND_TRIP_COST_BPS:.1f} bps per position change.",
         "",
     ]
@@ -232,7 +270,8 @@ def run_crisis_backtest_reports(csv_path: str | Path, output_dir: str | Path) ->
                 f"- Gross strategy return: {report.gross_return_pct:.2f}%",
                 f"- Net strategy return: {report.net_return_pct:.2f}%",
                 f"- Buy-and-hold return: {report.buy_and_hold_return_pct:.2f}%",
-                f"- Maximum drawdown: {report.max_drawdown_pct:.2f}%",
+                f"- Maximum drawdown: {report.max_drawdown_pct:.2f}% (plain momentum baseline: {report.baseline_max_drawdown_pct:.2f}%)",
+                f"- Full-history maximum drawdown (not gated): {report.full_history_max_drawdown_pct:.2f}%",
                 f"- Annualized volatility: {report.annualized_volatility_pct:.2f}%",
                 f"- Win rate: {report.win_rate_pct:.2f}%",
             ])
