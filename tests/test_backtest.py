@@ -46,6 +46,33 @@ class BacktestTests(unittest.TestCase):
             self.assertEqual(json.loads(paths["2020"].read_text(encoding="utf-8"))["status"], "BLOCKED")
 
 
+class OverlayReferenceTests(unittest.TestCase):
+    def _prices(self):
+        import numpy as np
+        import pandas as pd
+        rng = np.random.default_rng(2)
+        dates = pd.bdate_range("2007-01-01", periods=3200)
+        return pd.DataFrame({"date": dates, "close": 1000 * np.exp(np.cumsum(rng.normal(0, 0.012, len(dates))))})
+
+    def test_overlay_is_flat_during_trend_warmup_and_never_levered(self) -> None:
+        from backtest import _positions
+        prices = self._prices()
+        pos = _positions(prices, 20, overlay=True)
+        self.assertTrue((pos.iloc[:199] == 0).all())
+        self.assertLessEqual(float(pos.abs().max()), 1.0)
+
+    def test_overlay_has_no_lookahead_and_reports_baseline_for_comparison(self) -> None:
+        from backtest import _calculate_report
+        prices = self._prices()
+        report = _calculate_report(prices, "2008")
+        self.assertEqual("xau_usd_20d_momentum_vol10_trend200_reference", report.strategy_name)
+        self.assertIsNotNone(report.baseline_max_drawdown_pct)
+        self.assertIsNotNone(report.full_history_max_drawdown_pct)
+        changed = prices.copy()
+        changed.loc[changed.index[-1], "close"] *= 5  # a later price cannot change a 2008 result
+        self.assertEqual(report.max_drawdown_pct, _calculate_report(changed, "2008").max_drawdown_pct)
+
+
 if __name__ == "__main__":
     unittest.main()
 
